@@ -32,7 +32,10 @@ class AreaConfig(BaseModel):
 
 class SequencesConfig(BaseModel):
     min_quality_score: float = 0.2
-    perspective_only: bool = True
+    # Welche Kameratypen werden für die Pipeline zugelassen?  Eine Sequenz
+    # passiert den Filter, wenn alle ihre Bilder in dieser Liste vertreten
+    # sind.  Unterstützt sind aktuell "perspective" und "spherical" (Pano).
+    allowed_camera_types: list[str] = Field(default_factory=lambda: ["perspective"])
     min_images: int = 10
 
 

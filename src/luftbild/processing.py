@@ -75,19 +75,24 @@ def camera_from_shot(
     `image_width`/`image_height` sind die Maße des Bildes, auf das später
     die Strahlen abgebildet werden (also die des Thumbnails). Da OpenSfM
     `focal` auf die längere Seite normiert, bleibt der Wert bei
-    proportionalem Resize gültig.
+    proportionalem Resize gültig.  Bei `projection_type="spherical"` (Pano)
+    fehlt `focal` im Cluster-Camera-Eintrag und wird nicht benötigt.
     """
     rvec = np.asarray(shot["rotation"], dtype=float)
     tvec = np.asarray(shot["translation"], dtype=float)
     rot_w_to_c = rotation_vector_to_matrix(rvec)
     pos_enu = -rot_w_to_c.T @ tvec
 
+    projection_type = cluster_camera.get("projection_type", "perspective")
+    focal = float(cluster_camera["focal"]) if projection_type != "spherical" else 0.0
+
     return Camera(
         position=pos_enu,
         rotation=rot_w_to_c,
-        focal=float(cluster_camera["focal"]),
+        focal=focal,
         width=image_width,
         height=image_height,
+        projection_type=projection_type,
     )
 
 

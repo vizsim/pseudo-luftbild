@@ -138,6 +138,56 @@ def test_camera_rays_are_unit_length() -> None:
     assert np.allclose(norms, 1.0, atol=1e-9)
 
 
+# --- Sphärische (360°-Pano) Kamera ----------------------------------------
+
+
+def _pano(width: int = 2000, height: int = 1000) -> Camera:
+    return Camera(
+        position=np.zeros(3),
+        rotation=np.eye(3),
+        focal=0.0,
+        width=width,
+        height=height,
+        projection_type="spherical",
+    )
+
+
+def test_pano_center_pixel_points_forward() -> None:
+    # Pixel-Mitte eines 2:1-Equirectangular -> Strahl entlang +Z.
+    cam = _pano()
+    ray = cam.pixel_to_ray(np.array([cam.width / 2.0]), np.array([cam.height / 2.0]))
+    assert np.allclose(ray[0], [0.0, 0.0, 1.0], atol=1e-9)
+
+
+def test_pano_top_pixel_points_up() -> None:
+    # Pixel oben mittig -> Welt-Up; in OpenSfM-Kameraframe ist das -Y.
+    cam = _pano()
+    ray = cam.pixel_to_ray(np.array([cam.width / 2.0]), np.array([0.0]))
+    assert np.allclose(ray[0], [0.0, -1.0, 0.0], atol=1e-9)
+
+
+def test_pano_bottom_pixel_points_down() -> None:
+    cam = _pano()
+    ray = cam.pixel_to_ray(np.array([cam.width / 2.0]), np.array([float(cam.height)]))
+    assert np.allclose(ray[0], [0.0, 1.0, 0.0], atol=1e-9)
+
+
+def test_pano_left_edge_points_backward() -> None:
+    # Linker bzw. rechter Bildrand entspricht der Rückrichtung der Kamera.
+    cam = _pano()
+    ray = cam.pixel_to_ray(np.array([0.0]), np.array([cam.height / 2.0]))
+    assert np.allclose(ray[0], [0.0, 0.0, -1.0], atol=1e-9)
+
+
+def test_pano_rays_are_unit_length() -> None:
+    cam = _pano()
+    px = np.linspace(0, cam.width - 1, 50)
+    py = np.linspace(0, cam.height - 1, 50)
+    rays = cam.pixel_to_ray(px, py)
+    norms = np.linalg.norm(rays, axis=1)
+    assert np.allclose(norms, 1.0, atol=1e-12)
+
+
 # --- Raster ---------------------------------------------------------------
 
 

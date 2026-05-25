@@ -46,8 +46,12 @@ def filter_sequences(
     for s in summaries:
         if s.image_count < cfg.min_images:
             continue
-        if cfg.perspective_only and not s.is_perspective:
-            continue
+        # Sequenz darf nur erlaubte Kameratypen enthalten.  Leere Liste in
+        # der Konfiguration bedeutet: keinen Filter anlegen.
+        if cfg.allowed_camera_types:
+            allowed = set(cfg.allowed_camera_types)
+            if s.camera_types and not s.camera_types.issubset(allowed):
+                continue
         if (
             cfg.min_quality_score > 0
             and s.mean_quality_score is not None

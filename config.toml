@@ -10,10 +10,12 @@ bbox = [13.3775, 52.5160, 13.3783, 52.5165]
 [sequences]
 # Mindest-Bildqualität (Mapillary quality_score, 0..1), um eine Sequenz zu listen.
 min_quality_score = 0.2
-# Nur perspektivische Kameras zulassen? (true = 360°-Panoramen ausschließen)
-perspective_only = true
+# Welche Kameratypen die Pipeline zulässt.  Mögliche Werte: "perspective",
+# "spherical".  Eine Sequenz wird nur zugelassen, wenn alle ihre Bilder zu
+# einem dieser Typen gehören.
+allowed_camera_types = ["perspective", "spherical"]
 # Mindestanzahl Bilder, damit eine Sequenz als brauchbar gilt.
-min_images = 10
+min_images = 5
 
 [fetch]
 # Welche Thumbnail-Größe heruntergeladen wird: 256, 512, 1024, 2048 oder "original".

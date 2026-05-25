@@ -52,7 +52,7 @@ list-sequences  →  fetch  →  process  →  render
 | `api/models.py` | Pydantic-Modelle der API-Entities (`ImageMeta`, `SequenceSummary`, …). |
 | `api/pointcloud.py` | `sfm_cluster`-Punktwolken dekomprimieren (zlib) und parsen. |
 | `geometry/projection.py` | WGS84 ↔ UTM (pyproj). Metrisches Rechnen. |
-| `geometry/camera.py` | OpenSfM-Kameramodell. Rotationsvektor → Matrix, Pixel → Strahl. |
+| `geometry/camera.py` | OpenSfM-Kameramodell (perspective + spherical). Rotationsvektor → Matrix, Pixel → Strahl. |
 | `geometry/ground_plane.py` | RANSAC-Bodenebenen-Fit, Strahl-Ebene-Schnitt. |
 | `geometry/raster.py` | Rasterung der projizierten Punkte zum Mosaik. |
 | `cli/main.py` | typer-CLI mit den Phasen-Sub-Befehlen. |
@@ -99,6 +99,11 @@ data/output/
   4-Band-GeoTIFF (RGB+Alpha) via rasterio. CRS aus
   `LocalProjection.for_point(reference_lla)`. Output:
   `cfg.paths.output_dir / "<seq_id>_ortho.tif"`.
+- **Pano-Support (`projection_type="spherical"`)** — vollständig.
+  Equirectangular Pixel → Strahl via Azimut/Elevation. Steuerung über
+  `[sequences].allowed_camera_types` in `config.toml` (`["perspective"]`,
+  `["spherical"]`, oder beides). Eine Pano-Aufnahme deckt 360° um die
+  Kamera ab; entsprechend deutlich mehr Boden pro Bild als perspective.
 - **Alle Geometrie-Bausteine** in `geometry/` — implementiert und durch
   Unit-Tests mit synthetischen Daten abgedeckt.
 
@@ -126,6 +131,13 @@ data/output/
   ~3.9e5 / 5.8e6, da explodiert `z = a*x + b*y + c` für jede noch so
   kleine Ebenenneigung. UTM-Translation erst nach `intersect_rays_with_plane`
   aufaddieren (so macht es `cli/main.py::process`).
+- **Pano-Sub-Sampling-Artefakt:** Bei equirectangular Bildern entspricht ein
+  Pixel-Schritt am äußeren Boden-Ring (`max_ground_distance_m`) einer
+  Welt-Distanz von `d · 2π / width` ≈ 7.5 cm bei `d=25 m, width=2048` —
+  also größer als die Default-Rasterauflösung 5 cm. Folge: konzentrische
+  Ringe am Mosaik-Rand, selbst bei `pixel_step=1`. Korrekturen wären
+  anti-aliased Rendering (Strahl als Fläche) oder `pixel_step<1` (Super-
+  Sampling). Geometrisch korrekt, nur visuell sichtbar.
 
 ---
 
@@ -146,23 +158,38 @@ Bilder dieselbe Zelle treffen. Ansätze:
 2. Im `nearest`-Modus die Wahl der Quelle smoothen statt hart umzuschalten.
 3. Optional: Histogramm-Matching gegen ein „Referenzbild" der Sequenz.
 
-### A2 — radiale Verzeichnung berücksichtigen
+### A2 — Pano-Anti-Aliasing am Boden-Ring
 
-`geometry/camera.py::pixel_to_ray` nutzt aktuell ein ideales
+Equirectangular Pixel-Strahlen werden 1:1 als Punkte ins Raster getragen.
+Am äußeren Boden-Ring (`d ≈ max_ground_distance_m`) ist die azimutale
+Welt-Distanz pro Pixel `d * 2π / width` größer als die Raster-Auflösung
+(z.B. 7.5 cm bei `d=25 m, width=2048` vs. 5 cm Raster). Folge: konzentrische
+Ringe im Pano-Mosaik. Mögliche Fixes:
+
+1. **Super-Sampling**: `pixel_step < 1` zulassen (`np.linspace` statt
+   `np.mgrid`), brutaler aber einfach.
+2. **Footprint-Sampling**: jeden Pixel als kleine Fläche statt Punkt
+   behandeln und proportional auf umliegende Rasterzellen verteilen.
+3. **Adaptiv**: `pixel_step` abhängig von der Boden-Entfernung wählen
+   (dichter am Rand, weniger dicht im Zentrum).
+
+### A3 — radiale Verzeichnung (perspective)
+
+`geometry/camera.py::_pixel_to_ray_perspective` nutzt aktuell ein ideales
 Lochkameramodell. Die Koeffizienten `k1, k2` (in
-`cluster["cameras"][shot["camera"]]`) sind nicht null (Smartphone-Linsen,
-typ. ±0.1). An den Bildrändern wird das einige Pixel Versatz im
-projizierten Boden geben — relevant, sobald Bildmosaik-Details gefragt
-sind (Markierungen, Bordsteinkanten).
+`cluster["cameras"][shot["camera"]]`) sind bei Smartphone-Linsen nicht
+null (typ. ±0.1). An den Bildrändern wird das einige Pixel Versatz im
+projizierten Boden geben — relevant, sobald Mosaik-Details gefragt sind
+(Markierungen, Bordsteinkanten). Bei `spherical` entfällt das.
 
-### A3 — Performance bei hoher Auflösung
+### A4 — Performance bei hoher Auflösung
 
 `accumulate_mosaic` mit `mode="median"` läuft eine Python-Schleife über
 alle belegten Zellen. Bei `pixel_step=1` und ~12 M Punkten dauert das
 Mosaik ~15 s. Ideen: vektorisieren via `np.add.reduceat` / `np.bincount`
 auf flachen Cell-Indizes, oder mode-`mean`/`weighted` einführen.
 
-### A4 — Multi-Cluster-Sequenzen
+### A5 — Multi-Cluster-Sequenzen
 
 `cli/main.py::process` und `render` setzen aktuell *einen* SfM-Cluster
 pro Sequenz voraus — eine `[yellow]Hinweis[/yellow]`-Meldung erscheint
@@ -172,7 +199,7 @@ Mapillary in mehrere Cluster zerlegt werden; jeder hat ein eigenes
 Bodenebenen-Fit, pro Bild dem zugehörigen Cluster zuordnen, alle Punkte
 über die jeweilige UTM-Translation zusammenführen.
 
-### A5 — robuste bbox-Behandlung
+### A6 — robuste bbox-Behandlung
 
 Die formale 0,01 Grad²-Schranke in `config.py` ist nicht eng genug:
 Mapillary lehnt dichte Gebiete schon bei deutlich kleineren bboxes mit

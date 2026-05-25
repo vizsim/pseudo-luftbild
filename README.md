@@ -110,9 +110,17 @@ verifiziert:
   blenden (Median oder „nearest"), als georeferenziertes GeoTIFF
   (RGB + Alpha) schreiben.
 
+Unterstützte Kameratypen: **perspective** (Smartphone, Action-Cam) und
+**spherical** (360°-Pano, equirectangular). Pano-Aufnahmen liefern echte
+Vogelperspektive aus jedem Bild und brauchen deutlich weniger Bilder für
+denselben Bereich. Steuerung via `[sequences].allowed_camera_types` in
+`config.toml`.
+
 Offene Polish-Punkte: radiometrische Angleichung zwischen Quellbildern
-(sichtbare Helligkeits-Kanten an Bildgrenzen) und Berücksichtigung der
-radialen Verzeichnung (`k1, k2`) — siehe [AGENTS.md](AGENTS.md).
+(sichtbare Helligkeits-Kanten an Bildgrenzen), Berücksichtigung der
+radialen Verzeichnung (`k1, k2`) für perspective, anti-aliased
+Pano-Rendering (azimutales Aliasing am Boden-Ring) — siehe
+[AGENTS.md](AGENTS.md).
 
 ## Lizenz / Daten
 

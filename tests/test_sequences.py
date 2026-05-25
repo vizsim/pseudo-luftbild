@@ -63,20 +63,36 @@ def test_filter_drops_low_quality() -> None:
     assert filter_sequences(summarize_sequences(images), cfg) == []
 
 
-def test_filter_drops_panoramic_when_perspective_only() -> None:
+def test_filter_drops_disallowed_camera_type() -> None:
     images = [_img("pano", 0.9, cam="spherical", ts=i) for i in range(20)]
-    cfg = SequencesConfig(min_images=5, min_quality_score=0.0, perspective_only=True)
+    cfg = SequencesConfig(
+        min_images=5, min_quality_score=0.0, allowed_camera_types=["perspective"]
+    )
 
     assert filter_sequences(summarize_sequences(images), cfg) == []
 
 
 def test_filter_keeps_valid_sequence() -> None:
     images = [_img("good", 0.8, ts=i) for i in range(20)]
-    cfg = SequencesConfig(min_images=5, min_quality_score=0.5, perspective_only=True)
+    cfg = SequencesConfig(
+        min_images=5, min_quality_score=0.5, allowed_camera_types=["perspective"]
+    )
 
     kept = filter_sequences(summarize_sequences(images), cfg)
     assert len(kept) == 1
     assert kept[0].sequence_id == "good"
+
+
+def test_filter_allows_multiple_camera_types() -> None:
+    persp = [_img("p", 0.8, cam="perspective", ts=i) for i in range(20)]
+    pano = [_img("s", 0.8, cam="spherical", ts=i + 100) for i in range(20)]
+    cfg = SequencesConfig(
+        min_images=5,
+        min_quality_score=0.0,
+        allowed_camera_types=["perspective", "spherical"],
+    )
+    kept = {s.sequence_id for s in filter_sequences(summarize_sequences(persp + pano), cfg)}
+    assert kept == {"p", "s"}
 
 
 def test_rank_orders_by_quality_then_count() -> None:
