@@ -52,10 +52,15 @@ def list_sequences(
         raise typer.Exit(code=1)
 
     secrets = load_secrets()
-    console.print(f"Suche Bilder in bbox [cyan]{cfg.area.bbox_str()}[/cyan] …")
 
     try:
-        with MapillaryClient(secrets.mapillary_token) as client:
+        with (
+            MapillaryClient(secrets.mapillary_token) as client,
+            console.status(
+                f"Suche Bilder in bbox [cyan]{cfg.area.bbox_str()}[/cyan] …",
+                spinner="dots",
+            ),
+        ):
             images = client.search_images_bbox(cfg.area.bbox_str())
     except MapillaryError as exc:
         console.print(f"[red]API-Fehler:[/red] {exc}")
@@ -104,11 +109,27 @@ def fetch(
     _cfg, cache = _load(config)
     secrets = load_secrets()
 
+    # Wenn Phase 1 die Image-IDs im Cache hat, nur diese laden (bbox-Schnitt).
+    # Sonst Fallback: komplette Sequenz über die API holen.
+    cached_seq = next(
+        (s for s in cache.read_sequences() if s.sequence_id == sequence_id), None
+    )
+
     try:
         with MapillaryClient(secrets.mapillary_token) as client:
-            console.print(f"Lade Bild-IDs der Sequenz [cyan]{sequence_id}[/cyan] …")
-            image_ids = client.sequence_image_ids(sequence_id)
-            console.print(f"{len(image_ids)} Bilder in der Sequenz.")
+            if cached_seq and cached_seq.image_ids:
+                image_ids = cached_seq.image_ids
+                console.print(
+                    f"Verwende [cyan]{len(image_ids)}[/cyan] Bilder aus Phase 1 "
+                    f"(bbox-Schnitt der Sequenz {sequence_id})."
+                )
+            else:
+                with console.status(
+                    f"Lade Bild-IDs der Sequenz [cyan]{sequence_id}[/cyan] …",
+                    spinner="dots",
+                ):
+                    image_ids = client.sequence_image_ids(sequence_id)
+                console.print(f"{len(image_ids)} Bilder in der Sequenz.")
 
             if not image_ids:
                 console.print("[yellow]Sequenz enthält keine Bilder.[/yellow]")
@@ -124,33 +145,36 @@ def fetch(
             console.print(f"Metadaten für {len(all_images)} Bilder geladen.")
             cache.write_images(sequence_id, all_images)
 
-            # Punktwolken herunterladen und dekomprimieren.
+            # SfM-Punktwolken nach Cluster-ID dedupliziert herunterladen.
+            # Alle Bilder einer Sequenz verweisen typischerweise auf denselben
+            # sfm_cluster, daher wird jeder Cluster nur einmal geholt.
             from luftbild.api.pointcloud import decompress_cluster, extract_points
 
-            cloud_count = 0
-            for img in all_images:
-                if img.sfm_cluster is None:
+            cluster_ids = {
+                img.sfm_cluster.id: img.sfm_cluster.url
+                for img in all_images
+                if img.sfm_cluster is not None
+            }
+            for cluster_id, url in cluster_ids.items():
+                if cache.read_cluster(sequence_id, cluster_id) is not None:
                     continue
-                if cache.read_cloud(sequence_id, img.id) is not None:
-                    cloud_count += 1
-                    continue  # bereits im Cache
                 try:
-                    raw = client.download_bytes(img.sfm_cluster.url)
+                    raw = client.download_bytes(url)
                     cluster = decompress_cluster(raw)
                     points = extract_points(cluster)
-                    cache.write_cloud(sequence_id, img.id, points)
-                    cloud_count += 1
+                    cache.write_cluster(sequence_id, cluster_id, points)
                 except (MapillaryError, ValueError) as exc:
                     console.print(
-                        f"[yellow]Warnung:[/yellow] Punktwolke für Bild "
-                        f"{img.id} übersprungen ({exc})"
+                        f"[yellow]Warnung:[/yellow] Cluster {cluster_id} "
+                        f"übersprungen ({exc})"
                     )
+            cloud_count = len(cluster_ids)
     except MapillaryError as exc:
         console.print(f"[red]API-Fehler:[/red] {exc}")
         raise typer.Exit(code=1) from exc
 
     console.print(
-        f"Fertig: {cloud_count} Punktwolken im Cache.\n"
+        f"Fertig: {cloud_count} SfM-Cluster im Cache.\n"
         f"Nächster Schritt:\n  [green]luftbild process {sequence_id}[/green]"
     )
 

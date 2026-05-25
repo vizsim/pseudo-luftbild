@@ -28,7 +28,12 @@ und niemals committet.
 
 Alle Pipeline-Parameter stehen in `config.toml` — Testgebiet (`bbox`),
 Qualitätsfilter, Projektionsparameter, Ausgabeauflösung. Die `bbox`-Fläche
-muss kleiner als 0,01 Grad² sein (Mapillary-Limit für die Bildsuche).
+muss kleiner als 0,01 Grad² sein (formales Mapillary-Limit). In dicht
+fotografierten Gebieten (Innenstädte) ist die effektive Grenze deutlich
+enger: die API antwortet dann mit HTTP 500 *„Please reduce the amount of
+data you're asking for"*, auch wenn die bbox formal unter dem Limit liegt.
+Im Zweifel bbox kleiner wählen. Der Default in `config.toml` ist ein
+~50 m × 50 m großer Ausschnitt am Brandenburger Tor.
 
 ## Nutzung
 
@@ -89,12 +94,14 @@ KI-Assistenten in der IDE gedacht, hilft aber auch menschlichen Mitwirkenden.
 ## Stand der Umsetzung
 
 - **Phase 1 (`list-sequences`)** und **Phase 2 (`fetch`)** sind vollständig
-  implementiert.
+  implementiert und gegen echte Mapillary-Daten verifiziert. Phase 2 lädt
+  nur die Bilder einer Sequenz, die in der bbox liegen (über die in Phase 1
+  ermittelten `image_ids`), und dedupliziert die SfM-Punktwolken nach
+  `sfm_cluster.id`.
 - **Phase 3-5 (`process`, `render`)** sind als verbundene Gerüste vorhanden;
   die Geometrie-Bausteine (Kameramodell, Ebenen-Fit, Strahlschnitt, Raster)
   sind implementiert und durch Unit-Tests abgedeckt. Die Verdrahtung zur
-  CLI erfolgt, sobald die `fetch`-Phase gegen echte Mapillary-Daten
-  verifiziert ist (insbesondere das exakte Schema der `sfm_cluster`-JSON).
+  CLI ist die nächste offene Aufgabe.
 
 ## Lizenz / Daten
 

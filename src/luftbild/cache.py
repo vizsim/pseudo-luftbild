@@ -6,9 +6,11 @@ Iteration wiederholt werden.
 
 Layout unter cache_dir:
     sequences.json              Phase 1: gerankte Sequenz-Zusammenfassungen
-    <seq_id>/images.json        Phase 2: Bild-Metadaten der gewählten Sequenz
-    <seq_id>/clouds/<img>.npy   Phase 2: dekomprimierte Punktwolken je Bild
-    <seq_id>/thumbs/<img>.jpg   Phase 2: heruntergeladene Thumbnails
+    <seq_id>/images.json             Phase 2: Bild-Metadaten der gewählten Sequenz
+    <seq_id>/clusters/<cluster>.npy  Phase 2: dekomprimierte SfM-Punktwolken
+                                     (eine Datei pro sfm_cluster.id — alle Bilder
+                                     einer Sequenz teilen sich denselben Cluster)
+    <seq_id>/thumbs/<img>.jpg        Phase 2: heruntergeladene Thumbnails
 """
 
 from __future__ import annotations
@@ -67,16 +69,18 @@ class Cache:
         payload = json.loads(path.read_text())
         return [ImageMeta.model_validate(item) for item in payload]
 
-    def cloud_path(self, sequence_id: str, image_id: str) -> Path:
-        d = self.sequence_dir(sequence_id) / "clouds"
+    def cluster_path(self, sequence_id: str, cluster_id: str) -> Path:
+        d = self.sequence_dir(sequence_id) / "clusters"
         d.mkdir(parents=True, exist_ok=True)
-        return d / f"{image_id}.npy"
+        return d / f"{cluster_id}.npy"
 
-    def write_cloud(self, sequence_id: str, image_id: str, points: np.ndarray) -> None:
-        np.save(self.cloud_path(sequence_id, image_id), points)
+    def write_cluster(
+        self, sequence_id: str, cluster_id: str, points: np.ndarray
+    ) -> None:
+        np.save(self.cluster_path(sequence_id, cluster_id), points)
 
-    def read_cloud(self, sequence_id: str, image_id: str) -> np.ndarray | None:
-        path = self.cloud_path(sequence_id, image_id)
+    def read_cluster(self, sequence_id: str, cluster_id: str) -> np.ndarray | None:
+        path = self.cluster_path(sequence_id, cluster_id)
         return np.load(path) if path.exists() else None
 
     def thumb_path(self, sequence_id: str, image_id: str) -> Path:

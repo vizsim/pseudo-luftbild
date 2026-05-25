@@ -130,14 +130,16 @@ class MapillaryClient:
         """
         if not image_ids:
             return []
+        # Facebook-Graph-Batch-Style am Root liefert ein Dict {id: {entity}, ...}.
+        # /images?ids=... antwortet zwar HTTP 200, aber mit leerem data:[].
         data = self._get(
-            f"{GRAPH_ROOT}/images",
+            f"{GRAPH_ROOT}/",
             params={
                 "ids": ",".join(image_ids),
                 "fields": ",".join(fields),
             },
         )
-        return [ImageMeta.model_validate(item) for item in data.get("data", [])]
+        return [ImageMeta.model_validate(item) for item in data.values()]
 
     def download_bytes(self, url: str) -> bytes:
         """Binärdaten von einer (bereits authentifizierten oder CDN-)URL laden.

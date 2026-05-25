@@ -85,6 +85,10 @@ class SequenceSummary(BaseModel):
     camera_types: set[str] = Field(default_factory=set)
     captured_at_min: int | None = None
     captured_at_max: int | None = None
+    # IDs derjenigen Bilder dieser Sequenz, die im Suchgebiet (bbox) liegen.
+    # Phase 2 verwendet diese Liste als Filter, statt die komplette Sequenz
+    # (oft hunderte Bilder weit außerhalb der bbox) zu laden.
+    image_ids: list[str] = Field(default_factory=list)
 
     @property
     def is_perspective(self) -> bool:

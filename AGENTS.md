@@ -60,22 +60,33 @@ list-sequences  →  fetch  →  process  →  render
 
 ```
 data/cache/
-  sequences.json              ← Phase 1 schreibt, Phase 2 liest
-  <seq_id>/images.json        ← Phase 2 schreibt, Phase 3 liest
-  <seq_id>/clouds/<img>.npy    ← Phase 2 schreibt (Punktwolke je Bild)
-  <seq_id>/thumbs/<img>.jpg    ← Phase 2 schreibt (Thumbnail je Bild)
+  sequences.json                     ← Phase 1 schreibt, Phase 2 liest.
+                                       SequenceSummary enthält image_ids:
+                                       die Bilder einer Sequenz, die in der
+                                       bbox liegen — Phase 2 nutzt nur diese.
+  <seq_id>/images.json               ← Phase 2 schreibt, Phase 3 liest
+  <seq_id>/clusters/<cluster>.npy    ← Phase 2 schreibt, eine Datei pro
+                                       sfm_cluster.id. Alle Bilder einer
+                                       Sequenz teilen typischerweise denselben
+                                       Cluster, daher nur einmal gespeichert.
+  <seq_id>/thumbs/<img>.jpg          ← reserviert; Phase 2 lädt aktuell keine
+                                       Thumbnails (Pfadlogik in cache.py liegt
+                                       bereit, Aufruf folgt mit Phase 3).
 data/output/
-  <seq_id>_ortho.tif          ← Phase 5 schreibt (Ziel-GeoTIFF)
+  <seq_id>_ortho.tif                 ← Phase 5 schreibt (Ziel-GeoTIFF)
 ```
 
 ---
 
 ## 3. Umsetzungsstand — WICHTIG für die Weiterarbeit
 
-### Fertig und getestet
+### Fertig und gegen echte Mapillary-Daten verifiziert
+
 - **Phase 1 (`list-sequences`)** — vollständig.
-- **Phase 2 (`fetch`)** — vollständig implementiert, aber **noch nicht gegen
-  echte API-Daten verifiziert** (siehe offene Aufgabe A1).
+- **Phase 2 (`fetch`)** — vollständig. Lädt nur die bbox-Schnitt-Bilder
+  einer Sequenz (über `SequenceSummary.image_ids` aus Phase 1), nicht die
+  komplette Sequenz. SfM-Punktwolken werden nach `sfm_cluster.id`
+  dedupliziert (typischerweise ein Cluster je Sequenz).
 - **Alle Geometrie-Bausteine** in `geometry/` — implementiert und durch
   Unit-Tests mit synthetischen Daten abgedeckt.
 
@@ -84,43 +95,41 @@ data/output/
   dem Cache, ist aber noch nicht mit der Geometrie verdrahtet.
 - **Phase 5 (`render`)** — CLI-Gerüst vorhanden, noch keine GeoTIFF-Ausgabe.
 
-### Warum ist Phase 3-5 nicht fertig?
-Der Autor der ersten Version konnte die Mapillary-API **nicht aus seiner
-Umgebung erreichen**. Dadurch ist insbesondere das **exakte JSON-Schema der
-`sfm_cluster`-Punktwolken** unbestätigt. `api/pointcloud.py` ist defensiv
-nach dem OpenSfM-Standardformat gebaut, aber das reale Format kann
-abweichen. Phase 3-5 hängen direkt an diesen Punktdaten — sie sauber zu
-verdrahten ergibt erst Sinn, wenn das echte Schema bekannt ist.
+### Was wir aus dem ersten echten Lauf wissen
+
+- Eine `perspective`-Sequenz hat in der Praxis hunderte bis tausende Bilder
+  — die bbox-Filterung über `image_ids` ist daher essenziell, sonst lädt
+  Phase 2 weit mehr als gewünscht.
+- `api/pointcloud.py::extract_points` parst die realen `sfm_cluster`-Daten
+  korrekt (OpenSfM-Format, Liste mit `points`-Dict). Beispielwert:
+  ~16 000 Punkte je Cluster für eine 10-Bilder-Sequenz.
+- Punktkoordinaten liegen in einem **lokalen SfM-Cluster-Koordinatensystem**
+  (in der Stichprobe: x ≈ −1200…−400, y ≈ −650…−150, z ≈ −120…+80) — nicht
+  UTM, nicht topozentrisch im Standardsinn. Wie dieses System mit den
+  `computed_rotation`/`computed_geometry`-Posen zusammenspielt, ist die
+  zentrale offene Frage für A1 — Phase 3 (siehe unten).
 
 ---
 
 ## 4. Offene Aufgaben (priorisiert)
 
-### A1 — `fetch` gegen echte Daten verifizieren  ⭐ ZUERST
-Der Nutzer führt `list-sequences` und `fetch <seq_id>` lokal aus (er hat den
-Token, der Assistent i. d. R. nicht). Dann:
-1. Prüfen, ob `api/models.py::ImageMeta` alle real gelieferten Felder
-   korrekt abbildet. Pydantic meldet unbekannte Felder nicht — fehlende
-   Felder aber schon, wenn man sie als `required` deklariert (aktuell sind
-   fast alle optional, das ist Absicht).
-2. Eine dekomprimierte `sfm_cluster`-Datei inspizieren und das tatsächliche
-   JSON-Schema mit den Annahmen in `api/pointcloud.py::extract_points`
-   abgleichen. Bekannte Unsicherheiten:
-   - Ist es eine Liste von Rekonstruktionen oder ein einzelnes Objekt?
-   - Heißt der Punkt-Container `points`? Haben Punkte `coordinates`/`color`?
-   - In welchem Koordinatensystem liegen die Punkte? (SfM-lokal, topozentrisch?
-     Das entscheidet, wie Phase 3 sie mit den Kameraposen zusammenbringt.)
-3. `extract_points` / `extract_point_colors` an das reale Schema anpassen
-   und die Tests in `tests/test_pointcloud.py` entsprechend nachziehen.
+### A1 — Phase 3 (`process`) implementieren  ⭐ ZUERST
 
-### A2 — Phase 3 (`process`) implementieren
 In `cli/main.py::process` ausbauen. Schritte (Bausteine liegen bereit):
+
 1. `cache.read_images(seq_id)` → Bildliste.
 2. Eine `LocalProjection` für die UTM-Zone des Gebiets erzeugen
    (`geometry/projection.py`).
-3. Alle Punktwolken laden (`cache.read_cloud`), ins gemeinsame
-   UTM-System bringen, zu einer Gesamtwolke mergen.
-   **Achtung:** Hier hängt alles am in A1 geklärten Koordinatensystem.
+3. Die Punktwolke(n) laden — pro eindeutiger `sfm_cluster.id` einmal
+   `cache.read_cluster(seq_id, cluster_id)`. Punkte aus dem lokalen
+   SfM-Cluster-System ins gemeinsame UTM-System bringen.
+   **Achtung — zentrale offene Frage:** Wie genau verhält sich das
+   SfM-Cluster-Koordinatensystem zu den `computed_*`-Feldern? Vermutung:
+   `computed_geometry` (lon/lat) + `computed_altitude` definieren die
+   Kameraposition in WGS84, `computed_rotation` (Achse-Winkel) die Pose;
+   die SfM-Punkte liegen im selben lokalen System wie die Kameraposen,
+   und `atomic_scale` skaliert das System auf Meter. Erst durch
+   Vergleichsrechnung an echten Daten endgültig klären.
 4. Fahrbahnebene fitten: `geometry/ground_plane.py::fit_ground_plane`.
 5. Pro Bild eine `Camera` bauen (`Camera.from_mapillary`), die Bildpixel
    per `pixel_to_ray` in Strahlen wandeln, mit `intersect_rays_with_plane`
@@ -129,9 +138,16 @@ In `cli/main.py::process` ausbauen. Schritte (Bausteine liegen bereit):
 6. Ergebnis je Bild (UTM-Bodenkoordinate + RGB-Farbe + Kameradistanz als
    Gewicht) in den Cache schreiben. Ein passender Cache-Slot muss in
    `cache.py` noch ergänzt werden (z. B. `projected/<img>.npz`).
+7. Phase 3 setzt zudem voraus, dass die **Thumbnails** der Bilder lokal
+   vorliegen (für die Farbinformation der projizierten Pixel). Aktuell
+   lädt `fetch` keine Thumbnails — entweder dort ergänzen (Thumbnail-URL
+   aus `ImageMeta.thumb_url(cfg.fetch.thumb_size)` + `cache.thumb_path`)
+   oder hier lazy nachladen.
 
-### A3 — Phase 5 (`render`) implementieren
+### A2 — Phase 5 (`render`) implementieren
+
 In `cli/main.py::render`:
+
 1. Projizierte Punkte aller Bilder aus dem Cache laden.
 2. UTM-Bounds bestimmen, `RasterGrid.from_bounds` mit `ortho.resolution_m`.
 3. `accumulate_mosaic` mit `ortho.blend_mode` aufrufen.
@@ -139,10 +155,19 @@ In `cli/main.py::render`:
    Transform aus `RasterGrid.affine_transform()`. Ausgabe nach
    `cfg.paths.output_dir`.
 
-### A4 — radiale Verzeichnung (optional, später)
+### A3 — radiale Verzeichnung (optional, später)
+
 `geometry/camera.py` nutzt aktuell ein ideales Lochkameramodell; die
 Koeffizienten `k1, k2` aus `camera_parameters` werden ignoriert. Für mehr
 Genauigkeit kann die radiale Entzerrung in `pixel_to_ray` ergänzt werden.
+
+### A4 — robuste bbox-Behandlung (optional)
+
+Die formale 0,01 Grad²-Schranke in `config.py` ist nicht eng genug:
+Mapillary lehnt dichte Gebiete schon bei deutlich kleineren bboxes mit
+HTTP 500 *„Please reduce the amount of data"* ab. Reduzieren von `limit`
+hilft nicht. Lösungsidee: bei genau dieser 500er-Antwort die bbox
+automatisch in 4 Teile splitten und die Ergebnisse zusammenführen.
 
 ---
 
@@ -188,11 +213,21 @@ Verifiziert gegen die offizielle API-Doku, Stand Mai 2026:
 - **Root:** `https://graph.mapillary.com`. Auth per Header
   `Authorization: OAuth <token>`.
 - **bbox-Suche** (`/images?bbox=…`): Die bbox-Fläche **muss < 0,01 Grad²**
-  sein. Für größere Gebiete ist das offizielle `mapillary-python-sdk`
-  vorgesehen.
+  sein (formales Limit). In dichten Gebieten ist die effektive Grenze
+  enger: die API antwortet mit **HTTP 500** und Body
+  `{"error":{"code":1,"message":"Please reduce the amount of data you're
+  asking for, then retry your request"}}`. Reduzieren von `limit` hilft
+  nicht — die Engine scannt die Treffermenge vorher. Lösung: bbox
+  kleiner wählen (siehe A4).
 - **Sequenz-Bilder:** `/image_ids?sequence_id=…` liefert nur IDs, sortiert
-  nach `captured_at`. Der `fields`-Parameter wird hier ignoriert.
-- **Batch-Abruf:** `/images?ids=ID1,ID2,…` für Metadaten mehrerer Bilder.
+  nach `captured_at`. Der `fields`-Parameter wird hier ignoriert. Der
+  Default-Limit liegt offenbar bei 1000 IDs — daher in `fetch` bevorzugt
+  die `image_ids` aus Phase 1 (bbox-Schnitt) verwenden.
+- **Batch-Abruf:** `https://graph.mapillary.com/?ids=ID1,ID2,…&fields=…`
+  am **Root** (nicht `/images?ids=…` — das antwortet zwar HTTP 200, aber
+  mit leerem `data:[]`). Facebook-Graph-Batch-Stil: die Antwort ist ein
+  **Dict** `{id: {entity}, …}`, kein `data:[]`-Array. Siehe
+  `MapillaryClient.images_by_ids`.
 - **Relevante Bildfelder:** `computed_geometry` (SfM-korrigierte Position,
   besser als `geometry`), `computed_rotation` (Achse-Winkel-Vektor, 3
   Floats, OpenSfM-Konvention), `computed_altitude`, `camera_parameters`

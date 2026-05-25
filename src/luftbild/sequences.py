@@ -32,6 +32,7 @@ def summarize_sequences(images: list[ImageMeta]) -> list[SequenceSummary]:
                 camera_types=camera_types,
                 captured_at_min=min(timestamps) if timestamps else None,
                 captured_at_max=max(timestamps) if timestamps else None,
+                image_ids=[i.id for i in seq_images],
             )
         )
     return summaries
