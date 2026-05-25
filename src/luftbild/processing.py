@@ -26,6 +26,7 @@ import numpy as np
 from luftbild.api.models import ImageMeta
 from luftbild.geometry.camera import Camera, rotation_vector_to_matrix
 from luftbild.geometry.ground_plane import GroundPlane, intersect_rays_with_plane
+from luftbild.geometry.projection import LocalProjection
 
 
 @dataclass(frozen=True)
@@ -38,25 +39,77 @@ class ProjectedImage:
 
 
 def match_shots_to_images(
-    images: list[ImageMeta], shots: dict[str, dict[str, Any]]
+    images: list[ImageMeta],
+    shots: dict[str, dict[str, Any]],
+    reference_lla: dict[str, float],
+    proj: LocalProjection,
+    max_distance_m: float = 50.0,
 ) -> dict[str, str]:
-    """`image.id` -> OpenSfM-`shot`-Key über `capture_time` matchen.
+    """`image.id` -> OpenSfM-`shot`-Key über räumliche Nähe matchen.
 
-    Die `shots`-Keys im SfM-Cluster sind interne OpenSfM-Hashes, die Bilder
-    aus der Mapillary-Entity-API haben numerische IDs. Beide tragen aber den
-    Aufnahmezeitpunkt (millisekundengenau), und der ist innerhalb einer
-    Sequenz eindeutig — also bauen wir das Mapping per Zeit.
+    Frühere Variante per `capture_time` war fragil: manche Cluster nutzen
+    Unix-Sekunden, andere YYYYMMDDHHMMSSfff — kein einheitliches Format.
+
+    Position-Matching ist robust:
+    1. Vorfilter über `shot["skey"]` (== Sequenz-ID), wenn im Shot vorhanden —
+       schließt fremde Bilder im selben Cluster aus.
+    2. Pro Bild den räumlich nächsten *noch freien* Shot zuordnen (greedy
+       nearest-neighbor without replacement). Doppelvergabe würde
+       identische Posen für verschiedene Bilder bedeuten — wir wollen 1:1.
+    3. `max_distance_m=50` ist großzügig: bei weit vom `reference_lla`
+       entfernten Bildern (~1 km) entsteht durch die Krümmungs-Differenz
+       UTM vs. lokales tangentiales ENU ein systematischer Versatz von
+       bis zu ~20 m.  Match passt trotzdem, weil der nächste Shot eindeutig.
     """
-    by_capture_ms = {
-        round(shot["capture_time"] * 1000): sid for sid, shot in shots.items()
-    }
-    mapping: dict[str, str] = {}
+    # Kandidaten je Bild-Sequenz vorbereiten: nur Shots mit passendem skey
+    # (wenn vorhanden). Ohne skey nehmen wir alle Shots als Kandidaten.
+    from collections import defaultdict
+
+    by_skey: dict[str | None, list[tuple[str, np.ndarray]]] = defaultdict(list)
+    for sid, shot in shots.items():
+        rvec = np.asarray(shot["rotation"], dtype=float)
+        tvec = np.asarray(shot["translation"], dtype=float)
+        rot_w_to_c = rotation_vector_to_matrix(rvec)
+        pos = -rot_w_to_c.T @ tvec
+        by_skey[shot.get("skey")].append((sid, pos))
+    if not by_skey:
+        return {}
+
+    ref_x, ref_y = proj.to_utm(
+        reference_lla["longitude"], reference_lla["latitude"]
+    )
+    ref_z = float(reference_lla.get("altitude", 0.0))
+
+    # Image-ENU-Positionen sammeln, dann pro Sequenz greedy matchen.
+    img_positions: list[tuple[ImageMeta, np.ndarray]] = []
     for img in images:
-        if img.captured_at is None:
+        geom = img.computed_geometry or img.geometry
+        if geom is None:
             continue
-        sid = by_capture_ms.get(img.captured_at)
-        if sid is not None:
-            mapping[img.id] = sid
+        ix, iy = proj.to_utm(geom.lon, geom.lat)
+        enu = np.array(
+            [ix - ref_x, iy - ref_y, (img.computed_altitude or 0.0) - ref_z]
+        )
+        img_positions.append((img, enu))
+
+    mapping: dict[str, str] = {}
+    used_shot_ids: set[str] = set()
+    for img, enu in img_positions:
+        # Kandidaten: skey == img.sequence, sonst skey=None-Bucket (Cluster
+        # ohne skeys, z.B. ältere Strukturen).
+        candidates = (
+            by_skey.get(img.sequence, []) if img.sequence in by_skey
+            else by_skey.get(None, [])
+        )
+        free = [(sid, pos) for sid, pos in candidates if sid not in used_shot_ids]
+        if not free:
+            continue
+        positions = np.vstack([pos for _, pos in free])
+        dists = np.linalg.norm(positions - enu, axis=1)
+        best = int(np.argmin(dists))
+        if dists[best] <= max_distance_m:
+            mapping[img.id] = free[best][0]
+            used_shot_ids.add(free[best][0])
     return mapping
 
 

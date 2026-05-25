@@ -105,6 +105,11 @@ data/output/
   `[sequences].allowed_camera_types` in `config.toml` (`["perspective"]`,
   `["spherical"]`, oder beides). Eine Pano-Aufnahme deckt 360° um die
   Kamera ab; entsprechend deutlich mehr Boden pro Bild als perspective.
+- **Multi-Sequenz-Rendering** — `luftbild render <seq1> <seq2> …`
+  kombiniert projizierte Bodenpunkte aus beliebig vielen Sequenzen zu
+  einem gemeinsamen Mosaik. Jede Sequenz hat ihr eigenes SfM-Cluster und
+  `reference_lla`, aber die projizierten Punkte sind in absolutem UTM
+  und damit direkt kombinierbar.
 - **Alle Geometrie-Bausteine** in `geometry/` — implementiert und durch
   Unit-Tests mit synthetischen Daten abgedeckt.
 
@@ -125,8 +130,19 @@ data/output/
 - **`shots`-Keys sind OpenSfM-Hashes** (z. B. `JgvplTYrQR4M7o5ubcCBLj`),
   nicht die numerischen Mapillary-Image-IDs. Das Mapping
   `image.id → shot_key` baut `processing.py::match_shots_to_images` per
-  `capture_time` (Millisekunden in der Image-API, Sekunden mit Bruchteil
-  im Shot — beide auf Ganzzahl-ms angleichen).
+  räumlicher Nähe — ENU-Position des Bildes (aus `computed_geometry`)
+  vs. ENU-Position des Shots (aus `-R^T @ translation`), greedy nearest
+  ohne Replacement, mit `max_distance_m=50` als Sanity-Threshold.
+  `shot["skey"]` (wenn vorhanden) gibt zusätzlich die Sequenz-ID als
+  Vorfilter, um fremde Bilder im selben Cluster auszuschließen.
+- **Achtung Krümmung:** Bei Bildern weit (~1 km) vom `reference_lla`
+  entstehen 10-20 m systematischer Versatz zwischen UTM und lokalem
+  tangentialen ENU. Daher die generösen 50 m im Threshold; greedy ohne
+  Replacement liefert dann immer noch eindeutige Matches.
+- **Achtung `shot["capture_time"]`-Format**: manche Cluster nutzen
+  Unix-Sekunden (`1751352596.65`), andere YYYYMMDDHHMMSSfff numerisch
+  (`20220115123435000`). Deshalb *keine* Match-Strategie über
+  `capture_time` — Position ist die einzige verlässliche Brücke.
 - **Numerischer Punkt:** Bodenebene-Fit und Strahl-Schnitt müssen im
   ENU-System bleiben — UTM-Koordinaten haben in Mitteleuropa Werte
   ~3.9e5 / 5.8e6, da explodiert `z = a*x + b*y + c` für jede noch so

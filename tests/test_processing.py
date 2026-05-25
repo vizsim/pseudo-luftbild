@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from luftbild.api.models import ImageMeta
+from luftbild.api.models import GeoPoint, ImageMeta
 from luftbild.geometry.ground_plane import GroundPlane
+from luftbild.geometry.projection import LocalProjection
 from luftbild.processing import (
     camera_from_shot,
     match_shots_to_images,
@@ -17,28 +18,74 @@ from luftbild.processing import (
 )
 
 
-def _img(image_id: str, captured_at: int) -> ImageMeta:
-    return ImageMeta(id=image_id, captured_at=captured_at)
+def _img_at_offset(
+    image_id: str,
+    ref_lon: float,
+    ref_lat: float,
+    east_m: float,
+    north_m: float,
+    altitude: float = 0.0,
+) -> ImageMeta:
+    """Hilfs-Bild bei einem ENU-Offset (east, north) zum Referenzpunkt."""
+    # grobe Umrechnung Meter -> Grad (für Test ausreichend)
+    dlon = east_m / (111_000.0 * np.cos(np.deg2rad(ref_lat)))
+    dlat = north_m / 111_000.0
+    return ImageMeta(
+        id=image_id,
+        computed_geometry=GeoPoint(
+            type="Point", coordinates=(ref_lon + dlon, ref_lat + dlat)
+        ),
+        computed_altitude=altitude,
+    )
 
 
-def test_match_shots_to_images_via_capture_time() -> None:
-    # Mapillary captured_at ist ms, OpenSfM shot.capture_time ist Sekunden mit
-    # Bruchteil — der Matcher muss beide auf ms angleichen.
-    images = [_img("A", 1700000000123), _img("B", 1700000005456)]
+def _ref_and_proj(lon: float = 13.4, lat: float = 52.5) -> tuple[dict, LocalProjection]:
+    return (
+        {"longitude": lon, "latitude": lat, "altitude": 0.0},
+        LocalProjection.for_point(lon, lat),
+    )
+
+
+def test_match_shots_to_images_by_position() -> None:
+    # Drei Shots bei verschiedenen ENU-Positionen; je ein Bild dazu in der Nähe.
+    ref, proj = _ref_and_proj()
     shots = {
-        "shotA": {"capture_time": 1700000000.123},
-        "shotB": {"capture_time": 1700000005.456},
-        "shotX": {"capture_time": 1700000999.000},  # gehört zu keinem Bild
+        # Shot in ENU = (-t) bei identity rotation (rotation=[0,0,0])
+        "shotA": {"rotation": [0.0, 0.0, 0.0], "translation": [-10.0, -20.0, 0.0]},
+        "shotB": {"rotation": [0.0, 0.0, 0.0], "translation": [-50.0, 0.0, 0.0]},
+        "shotC": {"rotation": [0.0, 0.0, 0.0], "translation": [0.0, -100.0, 0.0]},
     }
-    mapping = match_shots_to_images(images, shots)
+    images = [
+        _img_at_offset("A", 13.4, 52.5, east_m=10.0, north_m=20.0),  # nahe shotA
+        _img_at_offset("B", 13.4, 52.5, east_m=50.0, north_m=0.0),  # nahe shotB
+    ]
+    mapping = match_shots_to_images(images, shots, ref, proj)
     assert mapping == {"A": "shotA", "B": "shotB"}
 
 
-def test_match_shots_skips_image_without_capture_time() -> None:
-    images = [_img("A", 1700000000000), ImageMeta(id="no-time")]
-    shots = {"shotA": {"capture_time": 1700000000.000}}
-    mapping = match_shots_to_images(images, shots)
-    assert mapping == {"A": "shotA"}
+def test_match_shots_skips_image_without_geometry() -> None:
+    ref, proj = _ref_and_proj()
+    shots = {
+        "shotA": {"rotation": [0.0, 0.0, 0.0], "translation": [0.0, 0.0, 0.0]},
+    }
+    images = [
+        _img_at_offset("A", 13.4, 52.5, 0.0, 0.0),
+        ImageMeta(id="no-geom"),
+    ]
+    mapping = match_shots_to_images(images, shots, ref, proj)
+    assert "A" in mapping
+    assert "no-geom" not in mapping
+
+
+def test_match_shots_drops_images_too_far_away() -> None:
+    # Bild ist 100 m vom nächsten Shot entfernt -> kein Match.
+    ref, proj = _ref_and_proj()
+    shots = {
+        "shotA": {"rotation": [0.0, 0.0, 0.0], "translation": [0.0, 0.0, 0.0]},
+    }
+    images = [_img_at_offset("X", 13.4, 52.5, east_m=100.0, north_m=0.0)]
+    mapping = match_shots_to_images(images, shots, ref, proj, max_distance_m=5.0)
+    assert mapping == {}
 
 
 def test_camera_from_shot_position_is_inverse_pose() -> None:

@@ -15,7 +15,10 @@ min_quality_score = 0.2
 # einem dieser Typen gehören.
 allowed_camera_types = ["perspective", "spherical"]
 # Mindestanzahl Bilder, damit eine Sequenz als brauchbar gilt.
-min_images = 5
+# Für Multi-Sequenz-Tests ggf. runtersetzen, um auch kleinere Pano-
+# Sequenzen einzubeziehen, die alleine wenig hergeben aber kombiniert
+# Mehrwert bringen.
+min_images = 2
 
 [fetch]
 # Welche Thumbnail-Größe heruntergeladen wird: 256, 512, 1024, 2048 oder "original".

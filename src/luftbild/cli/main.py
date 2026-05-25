@@ -284,8 +284,9 @@ def process(
         f"Ebene (ENU): z = {plane.a:.4f}*x + {plane.b:.4f}*y + {plane.c:.2f}"
     )
 
-    # Image ↔ shot-Mapping (per capture_time).
-    img_to_shot = match_shots_to_images(images, shots)
+    # Image ↔ shot-Mapping per räumlicher Nähe (Position robuster als
+    # capture_time — verschiedene Cluster nutzen unterschiedliche Zeitformate).
+    img_to_shot = match_shots_to_images(images, shots, reference_lla, proj)
     if len(img_to_shot) < len(images):
         console.print(
             f"[yellow]Warnung:[/yellow] {len(images) - len(img_to_shot)} von "
@@ -374,10 +375,23 @@ def process(
 
 @app.command("render")
 def render(
-    sequence_id: str = typer.Argument(..., help="ID der zu rendernden Sequenz"),
+    sequence_ids: list[str] = typer.Argument(  # noqa: B008
+        ..., help="Eine oder mehrere Sequenz-IDs; werden gemeinsam gemosaikt"
+    ),
     config: str = typer.Option("config.toml", help="Pfad zur config.toml"),
+    output_name: str | None = typer.Option(
+        None,
+        "--name",
+        help="Optionaler Datei-Stem; sonst aus IDs + Parametern abgeleitet.",
+    ),
 ) -> None:
-    """Phase 5: Orthophoto-Mosaik als GeoTIFF schreiben."""
+    """Phase 5: Orthophoto-Mosaik als GeoTIFF schreiben.
+
+    Mehrere Sequenz-IDs werden gemeinsam in ein Raster gemosaikt — jede
+    Sequenz hat ihr eigenes SfM-Cluster und reference_lla, aber die
+    projizierten Bodenpunkte sind alle in absolutem UTM und damit direkt
+    kombinierbar.
+    """
     from pathlib import Path
 
     import numpy as np
@@ -388,38 +402,63 @@ def render(
     from luftbild.geometry.raster import RasterGrid, accumulate_mosaic
 
     cfg, cache = _load(config)
-    images = cache.read_images(sequence_id)
-    if not images:
-        console.print("[yellow]Keine Bilder im Cache.[/yellow]")
-        raise typer.Exit(code=0)
 
-    # UTM-Projektion aus reference_lla des Clusters ableiten — wir brauchen
-    # nur die EPSG für das GeoTIFF, die utm_xy-Daten im Cache sind schon dort.
-    cluster_ids = {img.sfm_cluster.id for img in images if img.sfm_cluster is not None}
-    cluster_raw = cache.read_cluster(sequence_id, next(iter(cluster_ids)))
-    if cluster_raw is None:
-        console.print("[red]Fehler:[/red] Cluster nicht im Cache.")
-        raise typer.Exit(code=1)
-    cluster = cluster_raw[0] if isinstance(cluster_raw, list) else cluster_raw
-    ref = cluster["reference_lla"]
-    proj = LocalProjection.for_point(ref["longitude"], ref["latitude"])
-
-    # Projizierte Bodenpunkte aller Bilder einsammeln.
     coords_list: list[np.ndarray] = []
     colors_list: list[np.ndarray] = []
     weights_list: list[np.ndarray] = []
-    for img in images:
-        data = cache.read_projected(sequence_id, img.id)
-        if data is None:
+    image_counts: dict[str, int] = {}
+    metas: list[dict[str, float]] = []
+    epsg: int | None = None
+    for sid in sequence_ids:
+        images = cache.read_images(sid)
+        if not images:
+            console.print(f"[yellow]Keine Bilder in Sequenz {sid}.[/yellow]")
             continue
-        coords_list.append(data["utm_xy"])
-        colors_list.append(data["rgb"])
-        weights_list.append(data["distance"])
 
-    if not coords_list:
+        # EPSG aus reference_lla des ersten Clusters dieser Sequenz ableiten;
+        # alle Sequenzen müssen in derselben UTM-Zone landen, sonst Versatz.
+        cluster_ids = {
+            img.sfm_cluster.id for img in images if img.sfm_cluster is not None
+        }
+        if not cluster_ids:
+            console.print(f"[yellow]Sequenz {sid}: keine sfm_cluster.[/yellow]")
+            continue
+        cluster_raw = cache.read_cluster(sid, next(iter(cluster_ids)))
+        if cluster_raw is None:
+            console.print(
+                f"[red]Fehler:[/red] Cluster für {sid} nicht im Cache. "
+                f"Zuerst [green]luftbild fetch {sid}[/green]."
+            )
+            raise typer.Exit(code=1)
+        cluster = cluster_raw[0] if isinstance(cluster_raw, list) else cluster_raw
+        ref = cluster["reference_lla"]
+        proj = LocalProjection.for_point(ref["longitude"], ref["latitude"])
+        if epsg is None:
+            epsg = proj.epsg
+        elif epsg != proj.epsg:
+            console.print(
+                f"[yellow]Warnung:[/yellow] Sequenz {sid} liegt in EPSG "
+                f"{proj.epsg}, bisherige in {epsg} — wird trotzdem zusammengeführt."
+            )
+
+        meta = cache.read_process_meta(sid) or {}
+        metas.append(meta)
+
+        seq_count = 0
+        for img in images:
+            data = cache.read_projected(sid, img.id)
+            if data is None:
+                continue
+            coords_list.append(data["utm_xy"])
+            colors_list.append(data["rgb"])
+            weights_list.append(data["distance"])
+            seq_count += 1
+        image_counts[sid] = seq_count
+
+    if not coords_list or epsg is None:
         console.print(
-            "[red]Fehler:[/red] Keine projizierten Daten — zuerst "
-            f"[green]luftbild process {sequence_id}[/green] ausführen."
+            "[red]Fehler:[/red] Keine projizierten Daten gefunden. "
+            "Zuerst [green]luftbild process <seq_id>[/green] für jede Sequenz."
         )
         raise typer.Exit(code=1)
 
@@ -434,11 +473,14 @@ def render(
         max_y=float(coords[:, 1].max()),
         resolution_m=cfg.ortho.resolution_m,
     )
+    parts_summary = ", ".join(
+        f"{sid[:8]}={n}" for sid, n in image_counts.items()
+    )
     console.print(
         f"Mosaik: [cyan]{len(coords):,}[/cyan] Bodenpunkte aus "
-        f"{len(coords_list)} Bildern in Raster "
+        f"{len(image_counts)} Sequenzen ({parts_summary}) in Raster "
         f"{grid.width}x{grid.height} @ {grid.resolution_m} m/Pixel "
-        f"(EPSG {proj.epsg})."
+        f"(EPSG {epsg})."
     )
 
     with console.status(
@@ -455,15 +497,23 @@ def render(
     out_dir = Path(cfg.paths.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    meta = cache.read_process_meta(sequence_id) or {}
-    name_parts = [sequence_id]
-    if "pixel_step" in meta:
-        name_parts.append(f"step{meta['pixel_step']:g}")
-        if (
-            "pixel_step_y" in meta
-            and meta["pixel_step_y"] != meta["pixel_step"]
-        ):
-            name_parts.append(f"y{meta['pixel_step_y']:g}")
+    if output_name:
+        stem = output_name
+    elif len(sequence_ids) == 1:
+        stem = sequence_ids[0]
+    else:
+        # Bei mehreren: "multiN_<id1[:6]>_<id2[:6]>..." (begrenzt, sonst zu lang)
+        joined = "_".join(s[:6] for s in sequence_ids[:4])
+        stem = f"multi{len(sequence_ids)}_{joined}"
+
+    # Parameter-Suffix nur, wenn alle Sequenzen denselben pixel_step hatten.
+    name_parts = [stem]
+    unique_steps = {(m.get("pixel_step"), m.get("pixel_step_y")) for m in metas}
+    if len(unique_steps) == 1 and metas and "pixel_step" in metas[0]:
+        m = metas[0]
+        name_parts.append(f"step{m['pixel_step']:g}")
+        if m.get("pixel_step_y") != m.get("pixel_step"):
+            name_parts.append(f"y{m['pixel_step_y']:g}")
     name_parts.append(cfg.ortho.blend_mode)
     name_parts.append(f"res{cfg.ortho.resolution_m:g}")
     out_path = out_dir / ("_".join(name_parts) + ".tif")
@@ -478,7 +528,7 @@ def render(
         height=grid.height,
         count=4,
         dtype="uint8",
-        crs=f"EPSG:{proj.epsg}",
+        crs=f"EPSG:{epsg}",
         transform=transform,
         compress="lzw",
         photometric="rgb",
@@ -516,7 +566,7 @@ def run_all(
         console.print(f"Verwende bestgerankte Sequenz: [cyan]{sequence_id}[/cyan]")
     fetch(sequence_id=sequence_id, config=config)
     process(sequence_id=sequence_id, config=config)
-    render(sequence_id=sequence_id, config=config)
+    render(sequence_ids=[sequence_id], config=config, output_name=None)
 
 
 if __name__ == "__main__":

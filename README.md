@@ -53,6 +53,10 @@ uv run luftbild process <SEQUENZ-ID>
 # Phase 5 — Orthophoto-Mosaik als GeoTIFF schreiben
 uv run luftbild render <SEQUENZ-ID>
 
+# Multi-Sequenz: mehrere Sequenzen zu einem Mosaik kombinieren
+# (jede Sequenz zuvor mit `fetch` + `process` cachen)
+uv run luftbild render <SEQ-1> <SEQ-2> <SEQ-3> …
+
 # Alle Phasen am Stück
 uv run luftbild run-all
 ```
