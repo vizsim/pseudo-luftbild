@@ -104,20 +104,26 @@ def list_sequences(
 def fetch(
     sequence_id: str = typer.Argument(..., help="ID der zu ladenden Sequenz"),
     config: str = typer.Option("config.toml", help="Pfad zur config.toml"),
+    full_sequence: bool = typer.Option(
+        False,
+        "--full-sequence",
+        help="Komplette Sequenz laden, statt nur den bbox-Schnitt aus Phase 1. "
+        "Bei langen Sequenzen ergeben sich oft mehrere SfM-Cluster.",
+    ),
 ) -> None:
     """Phase 2: Bild-Metadaten und SfM-Punktwolken einer Sequenz laden."""
     cfg, cache = _load(config)
     secrets = load_secrets()
 
-    # Wenn Phase 1 die Image-IDs im Cache hat, nur diese laden (bbox-Schnitt).
-    # Sonst Fallback: komplette Sequenz über die API holen.
+    # Wenn Phase 1 die Image-IDs im Cache hat *und* --full-sequence nicht gesetzt
+    # ist, nur die bbox-Schnitt-Bilder laden. Sonst die ganze Sequenz.
     cached_seq = next(
         (s for s in cache.read_sequences() if s.sequence_id == sequence_id), None
     )
 
     try:
         with MapillaryClient(secrets.mapillary_token) as client:
-            if cached_seq and cached_seq.image_ids:
+            if cached_seq and cached_seq.image_ids and not full_sequence:
                 image_ids = cached_seq.image_ids
                 console.print(
                     f"Verwende [cyan]{len(image_ids)}[/cyan] Bilder aus Phase 1 "
@@ -129,7 +135,10 @@ def fetch(
                     spinner="dots",
                 ):
                     image_ids = client.sequence_image_ids(sequence_id)
-                console.print(f"{len(image_ids)} Bilder in der Sequenz.")
+                console.print(
+                    f"{len(image_ids)} Bilder in der "
+                    f"{'kompletten Sequenz' if full_sequence else 'Sequenz'}."
+                )
 
             if not image_ids:
                 console.print("[yellow]Sequenz enthält keine Bilder.[/yellow]")
@@ -222,6 +231,11 @@ def process(
     ),
 ) -> None:
     """Phase 3-4: Bodenebene fitten und Bildpixel auf die Ebene projizieren."""
+    import os
+    from collections import defaultdict
+    from concurrent.futures import ThreadPoolExecutor
+    from typing import Any
+
     import numpy as np
     from PIL import Image
 
@@ -241,120 +255,123 @@ def process(
         console.print("[yellow]Keine Bilder im Cache.[/yellow]")
         raise typer.Exit(code=0)
 
-    # Cluster laden (eine Sequenz teilt sich typischerweise einen Cluster).
-    cluster_ids = {img.sfm_cluster.id for img in images if img.sfm_cluster is not None}
-    if len(cluster_ids) != 1:
-        console.print(
-            f"[yellow]Hinweis:[/yellow] {len(cluster_ids)} Cluster gefunden — "
-            "Multi-Cluster-Sequenzen werden noch nicht unterstützt, "
-            "verwende den ersten."
-        )
-    cluster_id = next(iter(cluster_ids))
-    cluster_raw = cache.read_cluster(sequence_id, cluster_id)
-    if cluster_raw is None:
-        console.print(f"[red]Fehler:[/red] Cluster {cluster_id} nicht im Cache.")
+    # Bilder nach sfm_cluster.id gruppieren — eine Sequenz kann auf mehrere
+    # SfM-Cluster aufgeteilt sein, jeder mit eigenem reference_lla und
+    # eigener Bodenebene.
+    images_by_cluster: dict[str, list[ImageMeta]] = defaultdict(list)
+    for img in images:
+        if img.sfm_cluster is not None:
+            images_by_cluster[img.sfm_cluster.id].append(img)
+    if not images_by_cluster:
+        console.print("[red]Fehler:[/red] Keine Bilder mit sfm_cluster im Cache.")
         raise typer.Exit(code=1)
-    # OpenSfM-Cluster sind eine Liste mit einer Rekonstruktion.
-    cluster = cluster_raw[0] if isinstance(cluster_raw, list) else cluster_raw
-    reference_lla = cluster["reference_lla"]
-    shots = cluster["shots"]
-    cameras = cluster["cameras"]
-
-    # UTM-Projektion passend zur Referenz wählen (für die Ergebnis-Translation).
-    proj = LocalProjection.for_point(
-        reference_lla["longitude"], reference_lla["latitude"]
-    )
-    ref_utm_x, ref_utm_y = proj.to_utm(
-        reference_lla["longitude"], reference_lla["latitude"]
-    )
-
-    # Bodenebene direkt im lokalen SfM-ENU-System fitten — UTM-Koordinaten
-    # wären zu groß für stabile a*x + b*y + c-Fits (siehe processing.py).
-    points_enu = extract_points(cluster_raw)
-    console.print(
-        f"Bodenebene fitten an [cyan]{len(points_enu)}[/cyan] Punkten "
-        f"(SfM-ENU, Ziel-UTM-EPSG {proj.epsg}) …"
-    )
-    plane = fit_ground_plane(
-        points_enu,
-        ground_percentile=cfg.ground_plane.ground_percentile,
-        ransac_threshold_m=cfg.ground_plane.ransac_threshold_m,
-    )
-    console.print(
-        f"Ebene (ENU): z = {plane.a:.4f}*x + {plane.b:.4f}*y + {plane.c:.2f}"
-    )
-
-    # Image ↔ shot-Mapping per räumlicher Nähe (Position robuster als
-    # capture_time — verschiedene Cluster nutzen unterschiedliche Zeitformate).
-    img_to_shot = match_shots_to_images(images, shots, reference_lla, proj)
-    if len(img_to_shot) < len(images):
-        console.print(
-            f"[yellow]Warnung:[/yellow] {len(images) - len(img_to_shot)} von "
-            f"{len(images)} Bildern ohne passenden shot (verworfen)."
-        )
-
-    # Bilder werden parallel projiziert: numpy-Operationen releasen den GIL,
-    # daher skalieren mehrere Threads gut. I/O (Thumbnail-Lesen + .npz-
-    # Schreiben) profitiert zusätzlich.
-    import os
-    from concurrent.futures import ThreadPoolExecutor
-
-    ref_utm = np.array([ref_utm_x, ref_utm_y])
-    max_ground = cfg.ortho.max_ground_distance_m
-
-    def _project_one(img: ImageMeta) -> int:
-        shot_id = img_to_shot.get(img.id)
-        if shot_id is None:
-            return 0
-        shot = shots[shot_id]
-        cluster_cam = cameras[shot["camera"]]
-
-        thumb_path = cache.thumb_path(sequence_id, img.id)
-        if not thumb_path.exists():
-            console.print(
-                f"[yellow]Warnung:[/yellow] Thumbnail {img.id} fehlt, "
-                "übersprungen."
-            )
-            return 0
-        with Image.open(thumb_path) as im:
-            thumb = np.asarray(im.convert("RGB"))
-
-        camera = camera_from_shot(
-            shot=shot,
-            cluster_camera=cluster_cam,
-            image_width=thumb.shape[1],
-            image_height=thumb.shape[0],
-        )
-        result = project_image(
-            camera=camera,
-            thumbnail_rgb=thumb,
-            plane=plane,
-            max_ground_distance_m=max_ground,
-            pixel_step=pixel_step,
-            pixel_step_y=pixel_step_y,
-        )
-        # ENU-Bodenkoordinaten ins UTM verschieben (Translation reicht für
-        # kleine Gebiete; Meridian-Konvergenz wird vernachlässigt).
-        utm_xy = result.enu_xy + ref_utm
-        cache.write_projected(
-            sequence_id, img.id, utm_xy, result.rgb, result.distance
-        )
-        return len(utm_xy)
 
     max_workers = min(len(images), (os.cpu_count() or 4))
+    max_ground = cfg.ortho.max_ground_distance_m
     projected_count = 0
     point_count = 0
-    with (
-        console.status(
-            f"Projiziere {len(images)} Bilder ({max_workers} parallel) …",
-            spinner="dots",
-        ),
-        ThreadPoolExecutor(max_workers=max_workers) as executor,
-    ):
-        for n in executor.map(_project_one, images):
-            if n > 0:
-                projected_count += 1
-                point_count += n
+    used_cluster_count = 0
+
+    console.print(
+        f"[cyan]{len(images)}[/cyan] Bilder in [cyan]{len(images_by_cluster)}[/cyan] "
+        f"SfM-Cluster:"
+    )
+
+    # Pro Cluster: laden, Bodenebene fitten, Bilder dieses Clusters projizieren.
+    for cluster_id, cluster_imgs in images_by_cluster.items():
+        cluster_raw = cache.read_cluster(sequence_id, cluster_id)
+        if cluster_raw is None:
+            console.print(
+                f"  [yellow]Warnung:[/yellow] Cluster {cluster_id} nicht im "
+                "Cache — übersprungen."
+            )
+            continue
+        cluster = cluster_raw[0] if isinstance(cluster_raw, list) else cluster_raw
+        reference_lla = cluster["reference_lla"]
+        shots = cluster["shots"]
+        cameras = cluster["cameras"]
+
+        proj = LocalProjection.for_point(
+            reference_lla["longitude"], reference_lla["latitude"]
+        )
+        ref_utm_x, ref_utm_y = proj.to_utm(
+            reference_lla["longitude"], reference_lla["latitude"]
+        )
+        ref_utm = np.array([ref_utm_x, ref_utm_y])
+
+        points_enu = extract_points(cluster_raw)
+        plane = fit_ground_plane(
+            points_enu,
+            ground_percentile=cfg.ground_plane.ground_percentile,
+            ransac_threshold_m=cfg.ground_plane.ransac_threshold_m,
+        )
+        img_to_shot = match_shots_to_images(
+            cluster_imgs, shots, reference_lla, proj
+        )
+
+        console.print(
+            f"  Cluster {cluster_id}: {len(cluster_imgs)} Bilder, "
+            f"{len(img_to_shot)} matchen einen Shot. "
+            f"Ebene c = {plane.c:.2f} m"
+        )
+
+        def _project_one(
+            img: ImageMeta,
+            *,
+            _shots: dict[str, Any] = shots,
+            _cameras: dict[str, Any] = cameras,
+            _plane: object = plane,
+            _ref_utm: np.ndarray = ref_utm,
+            _img_to_shot: dict[str, str] = img_to_shot,
+        ) -> int:
+            shot_id = _img_to_shot.get(img.id)
+            if shot_id is None:
+                return 0
+            shot = _shots[shot_id]
+            cluster_cam = _cameras[shot["camera"]]
+
+            thumb_path = cache.thumb_path(sequence_id, img.id)
+            if not thumb_path.exists():
+                console.print(
+                    f"[yellow]Warnung:[/yellow] Thumbnail {img.id} fehlt, "
+                    "übersprungen."
+                )
+                return 0
+            with Image.open(thumb_path) as im:
+                thumb = np.asarray(im.convert("RGB"))
+
+            camera = camera_from_shot(
+                shot=shot,
+                cluster_camera=cluster_cam,
+                image_width=thumb.shape[1],
+                image_height=thumb.shape[0],
+            )
+            result = project_image(
+                camera=camera,
+                thumbnail_rgb=thumb,
+                plane=_plane,  # type: ignore[arg-type]
+                max_ground_distance_m=max_ground,
+                pixel_step=pixel_step,
+                pixel_step_y=pixel_step_y,
+            )
+            utm_xy = result.enu_xy + _ref_utm
+            cache.write_projected(
+                sequence_id, img.id, utm_xy, result.rgb, result.distance
+            )
+            return len(utm_xy)
+
+        with (
+            console.status(
+                f"  Projiziere {len(cluster_imgs)} Bilder ({max_workers} parallel) …",
+                spinner="dots",
+            ),
+            ThreadPoolExecutor(max_workers=max_workers) as executor,
+        ):
+            for n in executor.map(_project_one, cluster_imgs):
+                if n > 0:
+                    projected_count += 1
+                    point_count += n
+        used_cluster_count += 1
 
     # Process-Parameter mitspeichern, damit render sie in den Dateinamen
     # aufnehmen kann (Nachvollziehbarkeit verschiedener Läufe).
@@ -367,8 +384,8 @@ def process(
     )
 
     console.print(
-        f"Fertig: {projected_count} Bilder projiziert "
-        f"({point_count:,} Bodenpunkte gesamt).\n"
+        f"Fertig: {projected_count} Bilder aus {used_cluster_count} Cluster "
+        f"projiziert ({point_count:,} Bodenpunkte gesamt).\n"
         f"Nächster Schritt:\n  [green]luftbild render {sequence_id}[/green]"
     )
 

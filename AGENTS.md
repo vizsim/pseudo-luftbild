@@ -109,7 +109,17 @@ data/output/
   kombiniert projizierte Bodenpunkte aus beliebig vielen Sequenzen zu
   einem gemeinsamen Mosaik. Jede Sequenz hat ihr eigenes SfM-Cluster und
   `reference_lla`, aber die projizierten Punkte sind in absolutem UTM
-  und damit direkt kombinierbar.
+  und damit direkt kombinierbar. **Achtung:** Mapillary-SfM ist pro
+  Sequenz unabhängig, daher haben verschiedene Sequenzen einen GPS-
+  Drift von typisch 5-15 m zueinander — sichtbar als Versatz im Mosaik.
+- **Lange-Sequenz-Modus + Multi-Cluster pro Sequenz** — `fetch
+  --full-sequence` umgeht den bbox-Filter und lädt alle Bilder einer
+  Sequenz. `process` gruppiert Bilder nach `sfm_cluster.id` und fittet
+  pro Cluster eine eigene Bodenebene (Mapillary teilt lange Sequenzen
+  auf mehrere SfM-Cluster mit eigenen `reference_lla` auf). Pano-
+  Sequenzen haben oft 50-150 Bilder über 2-3 Cluster — innerhalb einer
+  Sequenz gibt es keinen GPS-Drift, daher ergibt sich ein durchgängiger,
+  konsistenter Straßenkorridor.
 - **Alle Geometrie-Bausteine** in `geometry/` — implementiert und durch
   Unit-Tests mit synthetischen Daten abgedeckt.
 
@@ -220,17 +230,7 @@ alle belegten Zellen. Bei `pixel_step=1` und ~12 M Punkten dauert das
 Mosaik ~15 s. Ideen: vektorisieren via `np.add.reduceat` / `np.bincount`
 auf flachen Cell-Indizes, oder mode-`mean`/`weighted` einführen.
 
-### A5 — Multi-Cluster-Sequenzen
-
-`cli/main.py::process` und `render` setzen aktuell *einen* SfM-Cluster
-pro Sequenz voraus — eine `[yellow]Hinweis[/yellow]`-Meldung erscheint
-sonst, danach wird nur der erste verwendet. Lange Sequenzen können von
-Mapillary in mehrere Cluster zerlegt werden; jeder hat ein eigenes
-`reference_lla`. Für korrekte Verarbeitung: pro Cluster eigenes
-Bodenebenen-Fit, pro Bild dem zugehörigen Cluster zuordnen, alle Punkte
-über die jeweilige UTM-Translation zusammenführen.
-
-### A6 — robuste bbox-Behandlung
+### A5 — robuste bbox-Behandlung
 
 Die formale 0,01 Grad²-Schranke in `config.py` ist nicht eng genug:
 Mapillary lehnt dichte Gebiete schon bei deutlich kleineren bboxes mit
