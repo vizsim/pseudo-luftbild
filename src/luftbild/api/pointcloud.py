@@ -14,20 +14,26 @@ from __future__ import annotations
 
 import json
 import zlib
+from typing import Any
 
 import numpy as np
 
+# JSON-Wurzel einer Mapillary-sfm_cluster-Antwort: meist eine Liste von
+# Rekonstruktionen, je nach Variante aber auch ein einzelnes Objekt.
+ClusterJson = dict[str, Any] | list[Any]
 
-def decompress_cluster(raw: bytes) -> dict | list:
+
+def decompress_cluster(raw: bytes) -> ClusterJson:
     """zlib-komprimierte sfm_cluster-Bytes zu JSON dekomprimieren."""
     try:
         decompressed = zlib.decompress(raw)
     except zlib.error as exc:
         raise ValueError(f"sfm_cluster konnte nicht dekomprimiert werden: {exc}") from exc
-    return json.loads(decompressed)
+    parsed: ClusterJson = json.loads(decompressed)
+    return parsed
 
 
-def extract_points(cluster: dict | list) -> np.ndarray:
+def extract_points(cluster: ClusterJson) -> np.ndarray:
     """3D-Punktkoordinaten aus einer OpenSfM-Rekonstruktion extrahieren.
 
     OpenSfM-Reconstruction-Format: eine Liste mit (meist) einem Objekt, das
@@ -61,7 +67,7 @@ def extract_points(cluster: dict | list) -> np.ndarray:
     return np.asarray(coords, dtype=float)
 
 
-def extract_point_colors(cluster: dict | list) -> np.ndarray | None:
+def extract_point_colors(cluster: ClusterJson) -> np.ndarray | None:
     """RGB-Farben der Punkte extrahieren, falls vorhanden.
 
     Returns:

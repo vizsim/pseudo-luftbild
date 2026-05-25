@@ -14,6 +14,8 @@ Hinweis zu den Endpunkten (Stand der API-Doku, Mai 2026):
 
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 
 from luftbild.api.models import ImageMeta
@@ -82,7 +84,7 @@ class MapillaryClient:
     def close(self) -> None:
         self._client.close()
 
-    def _get(self, url: str, params: dict[str, str]) -> dict:
+    def _get(self, url: str, params: dict[str, str]) -> dict[str, Any]:
         """GET-Request mit Fehlerbehandlung; gibt den JSON-Body zurück."""
         try:
             resp = self._client.get(url, params=params)
@@ -93,7 +95,8 @@ class MapillaryClient:
             raise MapillaryError(
                 f"API-Fehler {resp.status_code} bei {url}: {resp.text[:300]}"
             )
-        return resp.json()
+        body: dict[str, Any] = resp.json()
+        return body
 
     def search_images_bbox(
         self, bbox: str, fields: tuple[str, ...] = SCOUT_IMAGE_FIELDS, limit: int = 2000

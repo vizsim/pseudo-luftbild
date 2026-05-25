@@ -33,7 +33,8 @@ def rotation_vector_to_matrix(rvec: np.ndarray) -> np.ndarray:
     axis = rvec / theta
     kx, ky, kz = axis
     k = np.array([[0.0, -kz, ky], [kz, 0.0, -kx], [-ky, kx, 0.0]])
-    return np.eye(3) + np.sin(theta) * k + (1.0 - np.cos(theta)) * (k @ k)
+    matrix: np.ndarray = np.eye(3) + np.sin(theta) * k + (1.0 - np.cos(theta)) * (k @ k)
+    return matrix
 
 
 @dataclass
@@ -99,5 +100,5 @@ class Camera:
         dirs_cam /= np.linalg.norm(dirs_cam, axis=1, keepdims=True)
 
         # Kamera -> Welt: R ist Welt->Kamera, also Transponierte anwenden.
-        dirs_world = dirs_cam @ self.rotation
+        dirs_world: np.ndarray = dirs_cam @ self.rotation
         return dirs_world

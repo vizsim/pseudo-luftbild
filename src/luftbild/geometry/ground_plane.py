@@ -30,7 +30,8 @@ class GroundPlane:
         """Normalenvektor der Ebene (nicht normiert)."""
         # Ebene: a*x + b*y - z + c = 0  ->  Normale (a, b, -1)
         n = np.array([self.a, self.b, -1.0])
-        return n / np.linalg.norm(n)
+        unit: np.ndarray = n / np.linalg.norm(n)
+        return unit
 
 
 def _fit_plane_lstsq(points: np.ndarray) -> GroundPlane:
