@@ -59,11 +59,12 @@ uv run luftbild run-all
 
 ## Projektstruktur
 
-```
+```text
 src/luftbild/
   config.py            Konfiguration (.env + config.toml)
   cache.py             Dateibasierter Phasen-Cache
   sequences.py         Phase 1: Sequenzen aggregieren und ranken
+  processing.py        Phase 3: Bodenebenen-Fit + Pixel-Projektion je Bild
   api/
     client.py          Mapillary-Graph-API-Client
     models.py          Pydantic-Modelle der API-Entities
@@ -95,13 +96,16 @@ KI-Assistenten in der IDE gedacht, hilft aber auch menschlichen Mitwirkenden.
 
 - **Phase 1 (`list-sequences`)** und **Phase 2 (`fetch`)** sind vollständig
   implementiert und gegen echte Mapillary-Daten verifiziert. Phase 2 lädt
-  nur die Bilder einer Sequenz, die in der bbox liegen (über die in Phase 1
-  ermittelten `image_ids`), und dedupliziert die SfM-Punktwolken nach
-  `sfm_cluster.id`.
-- **Phase 3-5 (`process`, `render`)** sind als verbundene Gerüste vorhanden;
-  die Geometrie-Bausteine (Kameramodell, Ebenen-Fit, Strahlschnitt, Raster)
-  sind implementiert und durch Unit-Tests abgedeckt. Die Verdrahtung zur
-  CLI ist die nächste offene Aufgabe.
+  nur die Bilder einer Sequenz, die in der bbox liegen, dedupliziert die
+  SfM-Cluster nach `sfm_cluster.id` und holt Thumbnails in der
+  konfigurierten Größe für Phase 3.
+- **Phase 3 (`process`)** ist verdrahtet: Bodenebene-Fit im lokalen
+  SfM-ENU-System (numerisch stabil), Bild-zu-Shot-Mapping über
+  `capture_time`, Pixel-Strahl-Schnitt auf die Ebene, Ergebnis je Bild
+  als `(utm_xy, rgb, distance)` im Cache.
+- **Phase 5 (`render`)** ist noch ein Gerüst; der Rasterer
+  (`accumulate_mosaic`) und GeoTIFF-Writer sind die nächste offene
+  Aufgabe.
 
 ## Lizenz / Daten
 

@@ -106,7 +106,7 @@ def fetch(
     config: str = typer.Option("config.toml", help="Pfad zur config.toml"),
 ) -> None:
     """Phase 2: Bild-Metadaten und SfM-Punktwolken einer Sequenz laden."""
-    _cfg, cache = _load(config)
+    cfg, cache = _load(config)
     secrets = load_secrets()
 
     # Wenn Phase 1 die Image-IDs im Cache hat, nur diese laden (bbox-Schnitt).
@@ -145,10 +145,12 @@ def fetch(
             console.print(f"Metadaten für {len(all_images)} Bilder geladen.")
             cache.write_images(sequence_id, all_images)
 
-            # SfM-Punktwolken nach Cluster-ID dedupliziert herunterladen.
-            # Alle Bilder einer Sequenz verweisen typischerweise auf denselben
-            # sfm_cluster, daher wird jeder Cluster nur einmal geholt.
-            from luftbild.api.pointcloud import decompress_cluster, extract_points
+            # SfM-Cluster nach Cluster-ID dedupliziert herunterladen. Alle Bilder
+            # einer Sequenz verweisen typischerweise auf denselben sfm_cluster,
+            # daher wird jeder Cluster nur einmal geholt. Phase 3 braucht außer
+            # den Punkten auch reference_lla, shots und cameras — wir speichern
+            # also das vollständige OpenSfM-JSON.
+            from luftbild.api.pointcloud import decompress_cluster
 
             cluster_ids = {
                 img.sfm_cluster.id: img.sfm_cluster.url
@@ -161,20 +163,40 @@ def fetch(
                 try:
                     raw = client.download_bytes(url)
                     cluster = decompress_cluster(raw)
-                    points = extract_points(cluster)
-                    cache.write_cluster(sequence_id, cluster_id, points)
+                    cache.write_cluster(sequence_id, cluster_id, cluster)
                 except (MapillaryError, ValueError) as exc:
                     console.print(
                         f"[yellow]Warnung:[/yellow] Cluster {cluster_id} "
                         f"übersprungen ({exc})"
                     )
             cloud_count = len(cluster_ids)
+
+            # Thumbnails für Phase 3 (Pixel-Farben) herunterladen.
+            thumb_count = 0
+            with console.status("Lade Thumbnails …", spinner="dots") as status:
+                for i, img in enumerate(all_images, start=1):
+                    status.update(f"Lade Thumbnails … {i}/{len(all_images)}")
+                    thumb_path = cache.thumb_path(sequence_id, img.id)
+                    if thumb_path.exists():
+                        thumb_count += 1
+                        continue
+                    thumb_url = img.thumb_url(cfg.fetch.thumb_size)
+                    if thumb_url is None:
+                        continue
+                    try:
+                        thumb_path.write_bytes(client.download_bytes(thumb_url))
+                        thumb_count += 1
+                    except MapillaryError as exc:
+                        console.print(
+                            f"[yellow]Warnung:[/yellow] Thumbnail {img.id} "
+                            f"übersprungen ({exc})"
+                        )
     except MapillaryError as exc:
         console.print(f"[red]API-Fehler:[/red] {exc}")
         raise typer.Exit(code=1) from exc
 
     console.print(
-        f"Fertig: {cloud_count} SfM-Cluster im Cache.\n"
+        f"Fertig: {cloud_count} SfM-Cluster, {thumb_count} Thumbnails im Cache.\n"
         f"Nächster Schritt:\n  [green]luftbild process {sequence_id}[/green]"
     )
 
@@ -183,17 +205,127 @@ def fetch(
 def process(
     sequence_id: str = typer.Argument(..., help="ID der zu verarbeitenden Sequenz"),
     config: str = typer.Option("config.toml", help="Pfad zur config.toml"),
+    pixel_step: int = typer.Option(
+        2, help="Pixel-Sub-Sampling-Schritt (1 = jeder Pixel; höher = schneller)"
+    ),
 ) -> None:
-    """Phase 3-4: Bodenebene fitten und Bildpixel auf die Ebene projizieren.
+    """Phase 3-4: Bodenebene fitten und Bildpixel auf die Ebene projizieren."""
+    import numpy as np
+    from PIL import Image
 
-    Hinweis: Diese Phase wird implementiert, sobald die fetch-Phase gegen
-    echte Mapillary-Daten verifiziert ist (Punktwolken-Schema bestätigt).
-    """
-    _cfg, cache = _load(config)
+    from luftbild.api.pointcloud import extract_points
+    from luftbild.geometry.ground_plane import fit_ground_plane
+    from luftbild.geometry.projection import LocalProjection
+    from luftbild.processing import (
+        camera_from_shot,
+        match_shots_to_images,
+        project_image,
+    )
+
+    cfg, cache = _load(config)
     images = cache.read_images(sequence_id)
+    if not images:
+        console.print("[yellow]Keine Bilder im Cache.[/yellow]")
+        raise typer.Exit(code=0)
+
+    # Cluster laden (eine Sequenz teilt sich typischerweise einen Cluster).
+    cluster_ids = {img.sfm_cluster.id for img in images if img.sfm_cluster is not None}
+    if len(cluster_ids) != 1:
+        console.print(
+            f"[yellow]Hinweis:[/yellow] {len(cluster_ids)} Cluster gefunden — "
+            "Multi-Cluster-Sequenzen werden noch nicht unterstützt, "
+            "verwende den ersten."
+        )
+    cluster_id = next(iter(cluster_ids))
+    cluster_raw = cache.read_cluster(sequence_id, cluster_id)
+    if cluster_raw is None:
+        console.print(f"[red]Fehler:[/red] Cluster {cluster_id} nicht im Cache.")
+        raise typer.Exit(code=1)
+    # OpenSfM-Cluster sind eine Liste mit einer Rekonstruktion.
+    cluster = cluster_raw[0] if isinstance(cluster_raw, list) else cluster_raw
+    reference_lla = cluster["reference_lla"]
+    shots = cluster["shots"]
+    cameras = cluster["cameras"]
+
+    # UTM-Projektion passend zur Referenz wählen (für die Ergebnis-Translation).
+    proj = LocalProjection.for_point(
+        reference_lla["longitude"], reference_lla["latitude"]
+    )
+    ref_utm_x, ref_utm_y = proj.to_utm(
+        reference_lla["longitude"], reference_lla["latitude"]
+    )
+
+    # Bodenebene direkt im lokalen SfM-ENU-System fitten — UTM-Koordinaten
+    # wären zu groß für stabile a*x + b*y + c-Fits (siehe processing.py).
+    points_enu = extract_points(cluster_raw)
     console.print(
-        f"[yellow]process[/yellow]: {len(images)} Bilder geladen. "
-        "Phase 3-4 wird nach Verifikation der fetch-Phase implementiert."
+        f"Bodenebene fitten an [cyan]{len(points_enu)}[/cyan] Punkten "
+        f"(SfM-ENU, Ziel-UTM-EPSG {proj.epsg}) …"
+    )
+    plane = fit_ground_plane(
+        points_enu,
+        ground_percentile=cfg.ground_plane.ground_percentile,
+        ransac_threshold_m=cfg.ground_plane.ransac_threshold_m,
+    )
+    console.print(
+        f"Ebene (ENU): z = {plane.a:.4f}*x + {plane.b:.4f}*y + {plane.c:.2f}"
+    )
+
+    # Image ↔ shot-Mapping (per capture_time).
+    img_to_shot = match_shots_to_images(images, shots)
+    if len(img_to_shot) < len(images):
+        console.print(
+            f"[yellow]Warnung:[/yellow] {len(images) - len(img_to_shot)} von "
+            f"{len(images)} Bildern ohne passenden shot (verworfen)."
+        )
+
+    projected_count = 0
+    point_count = 0
+    with console.status("Projiziere Bilder …", spinner="dots") as status:
+        for i, img in enumerate(images, start=1):
+            status.update(f"Projiziere Bilder … {i}/{len(images)}")
+            shot_id = img_to_shot.get(img.id)
+            if shot_id is None:
+                continue
+            shot = shots[shot_id]
+            cluster_cam = cameras[shot["camera"]]
+
+            thumb_path = cache.thumb_path(sequence_id, img.id)
+            if not thumb_path.exists():
+                console.print(
+                    f"[yellow]Warnung:[/yellow] Thumbnail {img.id} fehlt, "
+                    "übersprungen."
+                )
+                continue
+            with Image.open(thumb_path) as im:
+                thumb = np.asarray(im.convert("RGB"))
+
+            camera = camera_from_shot(
+                shot=shot,
+                cluster_camera=cluster_cam,
+                image_width=thumb.shape[1],
+                image_height=thumb.shape[0],
+            )
+            result = project_image(
+                camera=camera,
+                thumbnail_rgb=thumb,
+                plane=plane,
+                max_ground_distance_m=cfg.ortho.max_ground_distance_m,
+                pixel_step=pixel_step,
+            )
+            # ENU-Bodenkoordinaten ins UTM verschieben (Translation reicht für
+            # kleine Gebiete; Meridian-Konvergenz wird vernachlässigt).
+            utm_xy = result.enu_xy + np.array([ref_utm_x, ref_utm_y])
+            cache.write_projected(
+                sequence_id, img.id, utm_xy, result.rgb, result.distance
+            )
+            projected_count += 1
+            point_count += len(utm_xy)
+
+    console.print(
+        f"Fertig: {projected_count} Bilder projiziert "
+        f"({point_count:,} Bodenpunkte gesamt).\n"
+        f"Nächster Schritt:\n  [green]luftbild render {sequence_id}[/green]"
     )
 
 

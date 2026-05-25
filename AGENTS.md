@@ -47,6 +47,7 @@ list-sequences  →  fetch  →  process  →  render
 | `config.py` | Lädt `.env` (Token) und `config.toml` (Parameter). Pydantic-Modelle. |
 | `cache.py` | Dateibasierter Phasen-Cache. Kapselt Pfadlogik + Serialisierung. |
 | `sequences.py` | Phase 1: Bilder zu Sequenzen aggregieren, filtern, ranken. Reine Logik. |
+| `processing.py` | Phase 3: Shot-Mapping, Camera aus shot, Pixel-Strahl-Schnitt. Reine Logik. |
 | `api/client.py` | Mapillary-Graph-API-Client (httpx, synchron). |
 | `api/models.py` | Pydantic-Modelle der API-Entities (`ImageMeta`, `SequenceSummary`, …). |
 | `api/pointcloud.py` | `sfm_cluster`-Punktwolken dekomprimieren (zlib) und parsen. |
@@ -58,22 +59,27 @@ list-sequences  →  fetch  →  process  →  render
 
 ### Datenfluss durch den Cache
 
-```
+```text
 data/cache/
-  sequences.json                     ← Phase 1 schreibt, Phase 2 liest.
-                                       SequenceSummary enthält image_ids:
-                                       die Bilder einer Sequenz, die in der
-                                       bbox liegen — Phase 2 nutzt nur diese.
-  <seq_id>/images.json               ← Phase 2 schreibt, Phase 3 liest
-  <seq_id>/clusters/<cluster>.npy    ← Phase 2 schreibt, eine Datei pro
-                                       sfm_cluster.id. Alle Bilder einer
-                                       Sequenz teilen typischerweise denselben
-                                       Cluster, daher nur einmal gespeichert.
-  <seq_id>/thumbs/<img>.jpg          ← reserviert; Phase 2 lädt aktuell keine
-                                       Thumbnails (Pfadlogik in cache.py liegt
-                                       bereit, Aufruf folgt mit Phase 3).
+  sequences.json                       ← Phase 1 schreibt, Phase 2 liest.
+                                         SequenceSummary enthält image_ids:
+                                         die Bilder einer Sequenz, die in der
+                                         bbox liegen — Phase 2 nutzt nur diese.
+  <seq_id>/images.json                 ← Phase 2 schreibt, Phase 3 liest
+  <seq_id>/clusters/<cluster>.json.gz  ← Phase 2 schreibt, eine Datei pro
+                                         sfm_cluster.id. Vollständige OpenSfM-
+                                         Rekonstruktion (reference_lla, shots,
+                                         cameras, points). Alle Bilder einer
+                                         Sequenz teilen typischerweise denselben
+                                         Cluster, daher nur einmal gespeichert.
+  <seq_id>/thumbs/<img>.jpg            ← Phase 2 schreibt (Thumbnail in der
+                                         konfigurierten thumb_size). Phase 3
+                                         liest für die Pixel-Farben.
+  <seq_id>/projected/<img>.npz         ← Phase 3 schreibt: (utm_xy, rgb,
+                                         distance) der auf die Bodenebene
+                                         projizierten Pixel je Bild.
 data/output/
-  <seq_id>_ortho.tif                 ← Phase 5 schreibt (Ziel-GeoTIFF)
+  <seq_id>_ortho.tif                   ← Phase 5 schreibt (Ziel-GeoTIFF)
 ```
 
 ---
@@ -83,16 +89,16 @@ data/output/
 ### Fertig und gegen echte Mapillary-Daten verifiziert
 
 - **Phase 1 (`list-sequences`)** — vollständig.
-- **Phase 2 (`fetch`)** — vollständig. Lädt nur die bbox-Schnitt-Bilder
-  einer Sequenz (über `SequenceSummary.image_ids` aus Phase 1), nicht die
-  komplette Sequenz. SfM-Punktwolken werden nach `sfm_cluster.id`
-  dedupliziert (typischerweise ein Cluster je Sequenz).
+- **Phase 2 (`fetch`)** — vollständig. Lädt bbox-Schnitt-Bilder + Cluster
+  (komplettes OpenSfM-JSON) + Thumbnails.
+- **Phase 3 (`process`)** — vollständig. Bodenebene-Fit im lokalen SfM-ENU,
+  Bild-zu-shot-Mapping über `capture_time`, Pixel-Strahl-Schnitt auf die
+  Ebene, Ergebnis je Bild als `(utm_xy, rgb, distance)` im Cache.
 - **Alle Geometrie-Bausteine** in `geometry/` — implementiert und durch
   Unit-Tests mit synthetischen Daten abgedeckt.
 
-### Bewusst noch offen (Gerüste vorhanden)
-- **Phase 3-4 (`process`)** — der CLI-Befehl existiert, liest die Bilder aus
-  dem Cache, ist aber noch nicht mit der Geometrie verdrahtet.
+### Bewusst noch offen (Gerüst vorhanden)
+
 - **Phase 5 (`render`)** — CLI-Gerüst vorhanden, noch keine GeoTIFF-Ausgabe.
 
 ### Was wir aus dem ersten echten Lauf wissen
@@ -100,51 +106,31 @@ data/output/
 - Eine `perspective`-Sequenz hat in der Praxis hunderte bis tausende Bilder
   — die bbox-Filterung über `image_ids` ist daher essenziell, sonst lädt
   Phase 2 weit mehr als gewünscht.
-- `api/pointcloud.py::extract_points` parst die realen `sfm_cluster`-Daten
-  korrekt (OpenSfM-Format, Liste mit `points`-Dict). Beispielwert:
-  ~16 000 Punkte je Cluster für eine 10-Bilder-Sequenz.
-- Punktkoordinaten liegen in einem **lokalen SfM-Cluster-Koordinatensystem**
-  (in der Stichprobe: x ≈ −1200…−400, y ≈ −650…−150, z ≈ −120…+80) — nicht
-  UTM, nicht topozentrisch im Standardsinn. Wie dieses System mit den
-  `computed_rotation`/`computed_geometry`-Posen zusammenspielt, ist die
-  zentrale offene Frage für A1 — Phase 3 (siehe unten).
+- Das `sfm_cluster`-JSON ist eine vollständige OpenSfM-Rekonstruktion
+  (Liste mit einem Dict; Keys: `cameras`, `shots`, `points`, `biases`,
+  `rig_cameras`, `rig_instances`, `reference_lla`). Beispielwert:
+  ~16 000 Punkte und ~75 Shots je Cluster für eine 10-Bild-Sequenz —
+  d.h. der Cluster deckt mehr Bilder ab als unsere bbox-Auswahl.
+- Punkte und shots liegen im **topozentrischen ENU-System um `reference_lla`**
+  (`x=Ost, y=Nord, z=Auf`). Für kleine Gebiete (< einige 100 m) reicht
+  zur UTM-Konvertierung eine Translation um die UTM-Koordinaten von
+  `reference_lla`; der Meridian-Konvergenzwinkel ist vernachlässigbar.
+- **`shots`-Keys sind OpenSfM-Hashes** (z. B. `JgvplTYrQR4M7o5ubcCBLj`),
+  nicht die numerischen Mapillary-Image-IDs. Das Mapping
+  `image.id → shot_key` baut `processing.py::match_shots_to_images` per
+  `capture_time` (Millisekunden in der Image-API, Sekunden mit Bruchteil
+  im Shot — beide auf Ganzzahl-ms angleichen).
+- **Numerischer Punkt:** Bodenebene-Fit und Strahl-Schnitt müssen im
+  ENU-System bleiben — UTM-Koordinaten haben in Mitteleuropa Werte
+  ~3.9e5 / 5.8e6, da explodiert `z = a*x + b*y + c` für jede noch so
+  kleine Ebenenneigung. UTM-Translation erst nach `intersect_rays_with_plane`
+  aufaddieren (so macht es `cli/main.py::process`).
 
 ---
 
 ## 4. Offene Aufgaben (priorisiert)
 
-### A1 — Phase 3 (`process`) implementieren  ⭐ ZUERST
-
-In `cli/main.py::process` ausbauen. Schritte (Bausteine liegen bereit):
-
-1. `cache.read_images(seq_id)` → Bildliste.
-2. Eine `LocalProjection` für die UTM-Zone des Gebiets erzeugen
-   (`geometry/projection.py`).
-3. Die Punktwolke(n) laden — pro eindeutiger `sfm_cluster.id` einmal
-   `cache.read_cluster(seq_id, cluster_id)`. Punkte aus dem lokalen
-   SfM-Cluster-System ins gemeinsame UTM-System bringen.
-   **Achtung — zentrale offene Frage:** Wie genau verhält sich das
-   SfM-Cluster-Koordinatensystem zu den `computed_*`-Feldern? Vermutung:
-   `computed_geometry` (lon/lat) + `computed_altitude` definieren die
-   Kameraposition in WGS84, `computed_rotation` (Achse-Winkel) die Pose;
-   die SfM-Punkte liegen im selben lokalen System wie die Kameraposen,
-   und `atomic_scale` skaliert das System auf Meter. Erst durch
-   Vergleichsrechnung an echten Daten endgültig klären.
-4. Fahrbahnebene fitten: `geometry/ground_plane.py::fit_ground_plane`.
-5. Pro Bild eine `Camera` bauen (`Camera.from_mapillary`), die Bildpixel
-   per `pixel_to_ray` in Strahlen wandeln, mit `intersect_rays_with_plane`
-   auf die Ebene schneiden. Pixel jenseits `ortho.max_ground_distance_m`
-   verwerfen.
-6. Ergebnis je Bild (UTM-Bodenkoordinate + RGB-Farbe + Kameradistanz als
-   Gewicht) in den Cache schreiben. Ein passender Cache-Slot muss in
-   `cache.py` noch ergänzt werden (z. B. `projected/<img>.npz`).
-7. Phase 3 setzt zudem voraus, dass die **Thumbnails** der Bilder lokal
-   vorliegen (für die Farbinformation der projizierten Pixel). Aktuell
-   lädt `fetch` keine Thumbnails — entweder dort ergänzen (Thumbnail-URL
-   aus `ImageMeta.thumb_url(cfg.fetch.thumb_size)` + `cache.thumb_path`)
-   oder hier lazy nachladen.
-
-### A2 — Phase 5 (`render`) implementieren
+### A1 — Phase 5 (`render`) implementieren  ⭐ ZUERST
 
 In `cli/main.py::render`:
 
@@ -155,13 +141,15 @@ In `cli/main.py::render`:
    Transform aus `RasterGrid.affine_transform()`. Ausgabe nach
    `cfg.paths.output_dir`.
 
-### A3 — radiale Verzeichnung (optional, später)
+### A2 — radiale Verzeichnung (optional, später)
 
 `geometry/camera.py` nutzt aktuell ein ideales Lochkameramodell; die
 Koeffizienten `k1, k2` aus `camera_parameters` werden ignoriert. Für mehr
 Genauigkeit kann die radiale Entzerrung in `pixel_to_ray` ergänzt werden.
+Die Werte sind über `cluster["cameras"][shot["camera"]]["k1"/"k2"]`
+verfügbar.
 
-### A4 — robuste bbox-Behandlung (optional)
+### A3 — robuste bbox-Behandlung (optional)
 
 Die formale 0,01 Grad²-Schranke in `config.py` ist nicht eng genug:
 Mapillary lehnt dichte Gebiete schon bei deutlich kleineren bboxes mit
