@@ -94,12 +94,13 @@ data/output/
 - **Phase 3 (`process`)** — vollständig. Bodenebene-Fit im lokalen SfM-ENU,
   Bild-zu-shot-Mapping über `capture_time`, Pixel-Strahl-Schnitt auf die
   Ebene, Ergebnis je Bild als `(utm_xy, rgb, distance)` im Cache.
+- **Phase 5 (`render`)** — vollständig. UTM-Raster aus
+  `RasterGrid.from_bounds`, `accumulate_mosaic` (`median`/`nearest`),
+  4-Band-GeoTIFF (RGB+Alpha) via rasterio. CRS aus
+  `LocalProjection.for_point(reference_lla)`. Output:
+  `cfg.paths.output_dir / "<seq_id>_ortho.tif"`.
 - **Alle Geometrie-Bausteine** in `geometry/` — implementiert und durch
   Unit-Tests mit synthetischen Daten abgedeckt.
-
-### Bewusst noch offen (Gerüst vorhanden)
-
-- **Phase 5 (`render`)** — CLI-Gerüst vorhanden, noch keine GeoTIFF-Ausgabe.
 
 ### Was wir aus dem ersten echten Lauf wissen
 
@@ -130,26 +131,48 @@ data/output/
 
 ## 4. Offene Aufgaben (priorisiert)
 
-### A1 — Phase 5 (`render`) implementieren  ⭐ ZUERST
+Die Kernpipeline ist durchgängig — die folgenden Punkte sind Polish und
+Genauigkeits-Verbesserungen.
 
-In `cli/main.py::render`:
+### A1 — radiometrische Angleichung der Quellbilder
 
-1. Projizierte Punkte aller Bilder aus dem Cache laden.
-2. UTM-Bounds bestimmen, `RasterGrid.from_bounds` mit `ortho.resolution_m`.
-3. `accumulate_mosaic` mit `ortho.blend_mode` aufrufen.
-4. Als GeoTIFF schreiben: `rasterio`, CRS = UTM-EPSG der Projektion,
-   Transform aus `RasterGrid.affine_transform()`. Ausgabe nach
-   `cfg.paths.output_dir`.
+Im aktuellen Mosaik sind harte Helligkeits-Kanten zwischen den
+Bildfächern sichtbar — jedes Mapillary-Foto hat eine eigene Belichtung
+und Weißabgleich. Median-Blending pro Zelle hilft nur, wenn viele
+Bilder dieselbe Zelle treffen. Ansätze:
 
-### A2 — radiale Verzeichnung (optional, später)
+1. Pro Bild eine Helligkeits-/Farbkorrektur aus den Überlappungsbereichen
+   schätzen (klassisches *exposure compensation* aus dem Panorama-Stitching).
+2. Im `nearest`-Modus die Wahl der Quelle smoothen statt hart umzuschalten.
+3. Optional: Histogramm-Matching gegen ein „Referenzbild" der Sequenz.
 
-`geometry/camera.py` nutzt aktuell ein ideales Lochkameramodell; die
-Koeffizienten `k1, k2` aus `camera_parameters` werden ignoriert. Für mehr
-Genauigkeit kann die radiale Entzerrung in `pixel_to_ray` ergänzt werden.
-Die Werte sind über `cluster["cameras"][shot["camera"]]["k1"/"k2"]`
-verfügbar.
+### A2 — radiale Verzeichnung berücksichtigen
 
-### A3 — robuste bbox-Behandlung (optional)
+`geometry/camera.py::pixel_to_ray` nutzt aktuell ein ideales
+Lochkameramodell. Die Koeffizienten `k1, k2` (in
+`cluster["cameras"][shot["camera"]]`) sind nicht null (Smartphone-Linsen,
+typ. ±0.1). An den Bildrändern wird das einige Pixel Versatz im
+projizierten Boden geben — relevant, sobald Bildmosaik-Details gefragt
+sind (Markierungen, Bordsteinkanten).
+
+### A3 — Performance bei hoher Auflösung
+
+`accumulate_mosaic` mit `mode="median"` läuft eine Python-Schleife über
+alle belegten Zellen. Bei `pixel_step=1` und ~12 M Punkten dauert das
+Mosaik ~15 s. Ideen: vektorisieren via `np.add.reduceat` / `np.bincount`
+auf flachen Cell-Indizes, oder mode-`mean`/`weighted` einführen.
+
+### A4 — Multi-Cluster-Sequenzen
+
+`cli/main.py::process` und `render` setzen aktuell *einen* SfM-Cluster
+pro Sequenz voraus — eine `[yellow]Hinweis[/yellow]`-Meldung erscheint
+sonst, danach wird nur der erste verwendet. Lange Sequenzen können von
+Mapillary in mehrere Cluster zerlegt werden; jeder hat ein eigenes
+`reference_lla`. Für korrekte Verarbeitung: pro Cluster eigenes
+Bodenebenen-Fit, pro Bild dem zugehörigen Cluster zuordnen, alle Punkte
+über die jeweilige UTM-Translation zusammenführen.
+
+### A5 — robuste bbox-Behandlung
 
 Die formale 0,01 Grad²-Schranke in `config.py` ist nicht eng genug:
 Mapillary lehnt dichte Gebiete schon bei deutlich kleineren bboxes mit

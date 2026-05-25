@@ -334,14 +334,114 @@ def render(
     sequence_id: str = typer.Argument(..., help="ID der zu rendernden Sequenz"),
     config: str = typer.Option("config.toml", help="Pfad zur config.toml"),
 ) -> None:
-    """Phase 5: Orthophoto-Mosaik als GeoTIFF schreiben.
+    """Phase 5: Orthophoto-Mosaik als GeoTIFF schreiben."""
+    from pathlib import Path
 
-    Hinweis: Wird nach der process-Phase aktiviert.
-    """
-    _cfg, _cache = _load(config)
+    import numpy as np
+    import rasterio
+    from rasterio.transform import Affine
+
+    from luftbild.geometry.projection import LocalProjection
+    from luftbild.geometry.raster import RasterGrid, accumulate_mosaic
+
+    cfg, cache = _load(config)
+    images = cache.read_images(sequence_id)
+    if not images:
+        console.print("[yellow]Keine Bilder im Cache.[/yellow]")
+        raise typer.Exit(code=0)
+
+    # UTM-Projektion aus reference_lla des Clusters ableiten — wir brauchen
+    # nur die EPSG für das GeoTIFF, die utm_xy-Daten im Cache sind schon dort.
+    cluster_ids = {img.sfm_cluster.id for img in images if img.sfm_cluster is not None}
+    cluster_raw = cache.read_cluster(sequence_id, next(iter(cluster_ids)))
+    if cluster_raw is None:
+        console.print("[red]Fehler:[/red] Cluster nicht im Cache.")
+        raise typer.Exit(code=1)
+    cluster = cluster_raw[0] if isinstance(cluster_raw, list) else cluster_raw
+    ref = cluster["reference_lla"]
+    proj = LocalProjection.for_point(ref["longitude"], ref["latitude"])
+
+    # Projizierte Bodenpunkte aller Bilder einsammeln.
+    coords_list: list[np.ndarray] = []
+    colors_list: list[np.ndarray] = []
+    weights_list: list[np.ndarray] = []
+    for img in images:
+        data = cache.read_projected(sequence_id, img.id)
+        if data is None:
+            continue
+        coords_list.append(data["utm_xy"])
+        colors_list.append(data["rgb"])
+        weights_list.append(data["distance"])
+
+    if not coords_list:
+        console.print(
+            "[red]Fehler:[/red] Keine projizierten Daten — zuerst "
+            f"[green]luftbild process {sequence_id}[/green] ausführen."
+        )
+        raise typer.Exit(code=1)
+
+    coords = np.vstack(coords_list)
+    colors = np.vstack(colors_list)
+    weights = np.concatenate(weights_list)
+
+    grid = RasterGrid.from_bounds(
+        min_x=float(coords[:, 0].min()),
+        min_y=float(coords[:, 1].min()),
+        max_x=float(coords[:, 0].max()),
+        max_y=float(coords[:, 1].max()),
+        resolution_m=cfg.ortho.resolution_m,
+    )
     console.print(
-        f"[yellow]render[/yellow]: Sequenz {sequence_id}. "
-        "Phase 5 wird nach der process-Phase implementiert."
+        f"Mosaik: [cyan]{len(coords):,}[/cyan] Bodenpunkte aus "
+        f"{len(coords_list)} Bildern in Raster "
+        f"{grid.width}x{grid.height} @ {grid.resolution_m} m/Pixel "
+        f"(EPSG {proj.epsg})."
+    )
+
+    with console.status(
+        f"Blende Mosaik (mode={cfg.ortho.blend_mode}) …", spinner="dots"
+    ):
+        mosaic, coverage = accumulate_mosaic(
+            grid, coords, colors,
+            weights=weights, blend_mode=cfg.ortho.blend_mode,
+        )
+
+    # GeoTIFF schreiben: 4 Bänder (R, G, B, Alpha aus coverage), damit nicht
+    # abgedeckte Pixel in QGIS & Co transparent erscheinen statt als Schwarz.
+    out_dir = Path(cfg.paths.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"{sequence_id}_ortho.tif"
+    transform = Affine(*grid.affine_transform())
+
+    rgba = np.dstack([mosaic, (coverage.astype(np.uint8) * 255)])
+    with rasterio.open(
+        out_path,
+        "w",
+        driver="GTiff",
+        width=grid.width,
+        height=grid.height,
+        count=4,
+        dtype="uint8",
+        crs=f"EPSG:{proj.epsg}",
+        transform=transform,
+        compress="lzw",
+        photometric="rgb",
+    ) as dst:
+        for i in range(4):
+            dst.write(rgba[:, :, i], i + 1)
+        dst.colorinterp = [
+            rasterio.enums.ColorInterp.red,
+            rasterio.enums.ColorInterp.green,
+            rasterio.enums.ColorInterp.blue,
+            rasterio.enums.ColorInterp.alpha,
+        ]
+
+    covered = int(coverage.sum())
+    total = grid.width * grid.height
+    console.print(
+        f"Fertig: [green]{out_path}[/green]\n"
+        f"  Abdeckung: {covered:,}/{total:,} Pixel "
+        f"({100 * covered / total:.1f} %)"
     )
 
 

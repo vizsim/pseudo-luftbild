@@ -94,18 +94,25 @@ KI-Assistenten in der IDE gedacht, hilft aber auch menschlichen Mitwirkenden.
 
 ## Stand der Umsetzung
 
-- **Phase 1 (`list-sequences`)** und **Phase 2 (`fetch`)** sind vollständig
-  implementiert und gegen echte Mapillary-Daten verifiziert. Phase 2 lädt
-  nur die Bilder einer Sequenz, die in der bbox liegen, dedupliziert die
-  SfM-Cluster nach `sfm_cluster.id` und holt Thumbnails in der
-  konfigurierten Größe für Phase 3.
-- **Phase 3 (`process`)** ist verdrahtet: Bodenebene-Fit im lokalen
-  SfM-ENU-System (numerisch stabil), Bild-zu-Shot-Mapping über
-  `capture_time`, Pixel-Strahl-Schnitt auf die Ebene, Ergebnis je Bild
-  als `(utm_xy, rgb, distance)` im Cache.
-- **Phase 5 (`render`)** ist noch ein Gerüst; der Rasterer
-  (`accumulate_mosaic`) und GeoTIFF-Writer sind die nächste offene
-  Aufgabe.
+Alle Phasen sind durchgängig implementiert und gegen echte Mapillary-Daten
+verifiziert:
+
+- **Phase 1 (`list-sequences`)** — Bilder in der bbox finden und Sequenzen
+  ranken.
+- **Phase 2 (`fetch`)** — bbox-Schnitt-Bilder, OpenSfM-Cluster (komplett)
+  und Thumbnails laden.
+- **Phase 3 (`process`)** — Bodenebene-Fit im lokalen SfM-ENU-System
+  (numerisch stabil), Bild-zu-Shot-Mapping über `capture_time`,
+  Pixel-Strahl-Schnitt auf die Ebene, Ergebnis je Bild als
+  `(utm_xy, rgb, distance)` im Cache. Mit `--pixel-step` lässt sich
+  Auflösung vs. Laufzeit abwägen (Default 2, kleiner = dichter).
+- **Phase 5 (`render`)** — alle projizierten Bodenpunkte zum UTM-Mosaik
+  blenden (Median oder „nearest"), als georeferenziertes GeoTIFF
+  (RGB + Alpha) schreiben.
+
+Offene Polish-Punkte: radiometrische Angleichung zwischen Quellbildern
+(sichtbare Helligkeits-Kanten an Bildgrenzen) und Berücksichtigung der
+radialen Verzeichnung (`k1, k2`) — siehe [AGENTS.md](AGENTS.md).
 
 ## Lizenz / Daten
 
