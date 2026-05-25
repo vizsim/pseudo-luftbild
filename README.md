@@ -119,17 +119,31 @@ denselben Bereich. Steuerung via `[sequences].allowed_camera_types` in
 ## Performance
 
 Gemessen am Pariser Platz, 6 Pano-Bilder (Ricoh Theta X, 2048×1024
-Thumbnails), 1500×1100-Mosaik bei 5 cm/Pixel, EPSG 32633.
+Thumbnails), 1500×1100-Mosaik bei 5 cm/Pixel, EPSG 32633, 8 CPU-Kerne.
 
 | `--pixel-step` | `--pixel-step-y` | process | render | gesamt | Coverage | Qualität |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2 | (= 2) | 4.5 s | 1.7 s | **6 s** | 17.5 % | grobe Ringe |
-| **1** | (= 1) | 13.1 s | 3.7 s | **17 s** | 31.5 % | mittel — Default |
-| 1 | 0.5 | 25.9 s | 6.0 s | **32 s** | 42.9 % | feine Ringe |
-| 1 | 0.3 | 41.9 s | 10.1 s | **52 s** | 52.8 % | nahezu rein |
+| 2 | (= 2) | 1.6 s | 1.5 s | **3 s** | 17.1 % | grobe Ringe |
+| 1.5 | (= 1.5) | 1.6 s | 1.7 s | **3 s** | 21.8 % | mittlere Ringe |
+| **1** | (= 1) | 2.6 s | 2.9 s | **5.5 s** | 31.5 % | gut — Default |
+| 1 | 0.5 | 3.9 s | 4.7 s | **8.6 s** | 42.4 % | feine Ringe |
+| 1 | 0.3 | ~6 s | ~7 s | **~13 s** | 51 % | nahezu rein |
 
 Daumenregel: linear hochrechnen auf andere Bildzahlen
-(`step=1` mit 10 Panos ≈ 28 s).
+(`step=1` mit 10 Panos ≈ 9 s).
+
+Wichtige Performance-Bausteine in der Pipeline:
+
+- **Threading** in `process`: Bilder werden mit `ThreadPoolExecutor`
+  parallel projiziert (numpy releast den GIL, daher echter Speedup).
+- **Unkomprimierter Zwischen-Cache** (`np.savez` statt `np.savez_compressed`):
+  zlib auf 25 MB pro Bild war der größte Bottleneck — wir sparen 80 % der
+  Process-Zeit.
+- **`mean`-Blend via `np.bincount`** in `render`: voll vektorisiert,
+  100-1000× schneller als die alte Python-Loop-Median.
+- **Pano-Horizon-Skip**: die obere Bildhälfte zeigt in den Himmel und
+  trifft den Boden nie — wir samplen nur die untere ~55 % (mit 10 %
+  Puffer für Kamera-Tilt).
 
 Output-Dateinamen enthalten die Parameter:
 `<seq_id>_step{x}{_y{y}}_{blend}_res{res}.tif` — so behält man Läufe

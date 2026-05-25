@@ -136,7 +136,10 @@ class Cache:
         rgb: np.ndarray,
         distance: np.ndarray,
     ) -> None:
-        np.savez_compressed(
+        # Bewusst unkomprimiert: zlib-Compression hat in Profiling ~80% der
+        # Process-Phase gefressen.  Die Daten sind ohnehin nur Zwischenstand
+        # bis zum Render und werden lokal gehalten.  ~25 MB pro Bild.
+        np.savez(
             self.projected_path(sequence_id, image_id),
             utm_xy=utm_xy,
             rgb=rgb,

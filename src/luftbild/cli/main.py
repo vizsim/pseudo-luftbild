@@ -225,6 +225,7 @@ def process(
     import numpy as np
     from PIL import Image
 
+    from luftbild.api.models import ImageMeta
     from luftbild.api.pointcloud import extract_points
     from luftbild.geometry.ground_plane import fit_ground_plane
     from luftbild.geometry.projection import LocalProjection
@@ -291,49 +292,68 @@ def process(
             f"{len(images)} Bildern ohne passenden shot (verworfen)."
         )
 
+    # Bilder werden parallel projiziert: numpy-Operationen releasen den GIL,
+    # daher skalieren mehrere Threads gut. I/O (Thumbnail-Lesen + .npz-
+    # Schreiben) profitiert zusätzlich.
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+
+    ref_utm = np.array([ref_utm_x, ref_utm_y])
+    max_ground = cfg.ortho.max_ground_distance_m
+
+    def _project_one(img: ImageMeta) -> int:
+        shot_id = img_to_shot.get(img.id)
+        if shot_id is None:
+            return 0
+        shot = shots[shot_id]
+        cluster_cam = cameras[shot["camera"]]
+
+        thumb_path = cache.thumb_path(sequence_id, img.id)
+        if not thumb_path.exists():
+            console.print(
+                f"[yellow]Warnung:[/yellow] Thumbnail {img.id} fehlt, "
+                "übersprungen."
+            )
+            return 0
+        with Image.open(thumb_path) as im:
+            thumb = np.asarray(im.convert("RGB"))
+
+        camera = camera_from_shot(
+            shot=shot,
+            cluster_camera=cluster_cam,
+            image_width=thumb.shape[1],
+            image_height=thumb.shape[0],
+        )
+        result = project_image(
+            camera=camera,
+            thumbnail_rgb=thumb,
+            plane=plane,
+            max_ground_distance_m=max_ground,
+            pixel_step=pixel_step,
+            pixel_step_y=pixel_step_y,
+        )
+        # ENU-Bodenkoordinaten ins UTM verschieben (Translation reicht für
+        # kleine Gebiete; Meridian-Konvergenz wird vernachlässigt).
+        utm_xy = result.enu_xy + ref_utm
+        cache.write_projected(
+            sequence_id, img.id, utm_xy, result.rgb, result.distance
+        )
+        return len(utm_xy)
+
+    max_workers = min(len(images), (os.cpu_count() or 4))
     projected_count = 0
     point_count = 0
-    with console.status("Projiziere Bilder …", spinner="dots") as status:
-        for i, img in enumerate(images, start=1):
-            status.update(f"Projiziere Bilder … {i}/{len(images)}")
-            shot_id = img_to_shot.get(img.id)
-            if shot_id is None:
-                continue
-            shot = shots[shot_id]
-            cluster_cam = cameras[shot["camera"]]
-
-            thumb_path = cache.thumb_path(sequence_id, img.id)
-            if not thumb_path.exists():
-                console.print(
-                    f"[yellow]Warnung:[/yellow] Thumbnail {img.id} fehlt, "
-                    "übersprungen."
-                )
-                continue
-            with Image.open(thumb_path) as im:
-                thumb = np.asarray(im.convert("RGB"))
-
-            camera = camera_from_shot(
-                shot=shot,
-                cluster_camera=cluster_cam,
-                image_width=thumb.shape[1],
-                image_height=thumb.shape[0],
-            )
-            result = project_image(
-                camera=camera,
-                thumbnail_rgb=thumb,
-                plane=plane,
-                max_ground_distance_m=cfg.ortho.max_ground_distance_m,
-                pixel_step=pixel_step,
-                pixel_step_y=pixel_step_y,
-            )
-            # ENU-Bodenkoordinaten ins UTM verschieben (Translation reicht für
-            # kleine Gebiete; Meridian-Konvergenz wird vernachlässigt).
-            utm_xy = result.enu_xy + np.array([ref_utm_x, ref_utm_y])
-            cache.write_projected(
-                sequence_id, img.id, utm_xy, result.rgb, result.distance
-            )
-            projected_count += 1
-            point_count += len(utm_xy)
+    with (
+        console.status(
+            f"Projiziere {len(images)} Bilder ({max_workers} parallel) …",
+            spinner="dots",
+        ),
+        ThreadPoolExecutor(max_workers=max_workers) as executor,
+    ):
+        for n in executor.map(_project_one, images):
+            if n > 0:
+                projected_count += 1
+                point_count += n
 
     # Process-Parameter mitspeichern, damit render sie in den Dateinamen
     # aufnehmen kann (Nachvollziehbarkeit verschiedener Läufe).
