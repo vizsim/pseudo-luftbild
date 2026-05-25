@@ -20,6 +20,7 @@ diese fertigen Ergebnisse und projiziert die Bildpixel auf eine aus der
 Punktwolke geschätzte Fahrbahnebene.
 
 **Scope-Grenzen — bewusst eng:**
+
 - Ziel sind Straßenzüge: Fahrbahn, Markierungen, Gehwege, Bordsteine.
 - **Kein** Anspruch auf flächige Vollständigkeit, keine Häuserdächer,
   keine Innenhöfe (aus Bodenperspektive nicht sichtbar).
@@ -35,7 +36,7 @@ liest die Ausgabe der Vorphase aus einem **Dateicache** und schreibt ihr
 eigenes Ergebnis dorthin. So müssen teure API-Downloads beim Iterieren an
 späteren Phasen nicht wiederholt werden.
 
-```
+```text
 list-sequences  →  fetch  →  process  →  render
    (Phase 1)      (Phase 2)  (Phase 3-4)  (Phase 5)
 ```
@@ -43,7 +44,7 @@ list-sequences  →  fetch  →  process  →  render
 ### Modulübersicht
 
 | Modul | Zweck |
-|---|---|
+| --- | --- |
 | `config.py` | Lädt `.env` (Token) und `config.toml` (Parameter). Pydantic-Modelle. |
 | `cache.py` | Dateibasierter Phasen-Cache. Kapselt Pfadlogik + Serialisierung. |
 | `sequences.py` | Phase 1: Bilder zu Sequenzen aggregieren, filtern, ranken. Reine Logik. |
@@ -158,20 +159,34 @@ Bilder dieselbe Zelle treffen. Ansätze:
 2. Im `nearest`-Modus die Wahl der Quelle smoothen statt hart umzuschalten.
 3. Optional: Histogramm-Matching gegen ein „Referenzbild" der Sequenz.
 
-### A2 — Pano-Anti-Aliasing am Boden-Ring
+### A2 — Pano-Anti-Aliasing am Boden-Ring (gelöst für den Hauptfall)
 
-Equirectangular Pixel-Strahlen werden 1:1 als Punkte ins Raster getragen.
-Am äußeren Boden-Ring (`d ≈ max_ground_distance_m`) ist die azimutale
-Welt-Distanz pro Pixel `d * 2π / width` größer als die Raster-Auflösung
-(z.B. 7.5 cm bei `d=25 m, width=2048` vs. 5 cm Raster). Folge: konzentrische
-Ringe im Pano-Mosaik. Mögliche Fixes:
+**Hintergrund:** Equirectangular Pixel-Strahlen werden 1:1 als Punkte ins
+Raster getragen. Zwei Aliasing-Quellen am Bodenring:
 
-1. **Super-Sampling**: `pixel_step < 1` zulassen (`np.linspace` statt
-   `np.mgrid`), brutaler aber einfach.
-2. **Footprint-Sampling**: jeden Pixel als kleine Fläche statt Punkt
-   behandeln und proportional auf umliegende Rasterzellen verteilen.
-3. **Adaptiv**: `pixel_step` abhängig von der Boden-Entfernung wählen
-   (dichter am Rand, weniger dicht im Zentrum).
+- **Azimutal** (x-Pixel): Welt-Distanz pro Pixel `d * 2π / width`,
+  z.B. 7.5 cm bei `d=25 m, width=2048`.  Vs. 5 cm Raster: Faktor 1.5.
+- **Radial** (y-Pixel = Elevation): `dr/dφ = h / sin²(φ) ≈ d² / h` für
+  kleine φ.  Bei `h=3 m, d=25 m`: ~64 cm pro Pixel.  Vs. 5 cm: Faktor 13.
+
+Das **radiale** Aliasing dominiert.
+
+**Erledigt:** `processing.py::project_image` nimmt `pixel_step: float`
+und optionales `pixel_step_y: float | None` (Default = `pixel_step`).
+Für Pano `--pixel-step 1.0 --pixel-step-y 0.1` ergab am Pariser Platz
+49 % → 68 % Coverage und entfernt die konzentrischen radialen Ringe
+komplett. Übrig bleiben dezente azimutale Strahlen am äußeren Rand
+(Faktor 1.5 Aliasing, geometrisch unkritisch, eher als Textur sichtbar).
+
+**Noch offen** (nice-to-have, keine Blocker mehr):
+
+1. **Footprint-Sampling**: jeden Pixel als kleine Fläche statt Punkt,
+   proportional auf umliegende Rasterzellen verteilen.  Korrekteste
+   Lösung, würde auch das azimutale Restmuster lösen, größerer Eingriff
+   in `accumulate_mosaic`.
+2. **Adaptiv**: `pixel_step` als Funktion der Boden-Entfernung
+   (dichter am Rand). Spart Punkte gegenüber stumpfem y-Super-Sampling,
+   in dem viele Strahlen nahe dem Nadir „verschwendet" werden.
 
 ### A3 — radiale Verzeichnung (perspective)
 

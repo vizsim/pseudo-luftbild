@@ -205,8 +205,19 @@ def fetch(
 def process(
     sequence_id: str = typer.Argument(..., help="ID der zu verarbeitenden Sequenz"),
     config: str = typer.Option("config.toml", help="Pfad zur config.toml"),
-    pixel_step: int = typer.Option(
-        2, help="Pixel-Sub-Sampling-Schritt (1 = jeder Pixel; höher = schneller)"
+    pixel_step: float = typer.Option(
+        2.0,
+        help=(
+            "Sampling-Schritt im Bild (x-Achse). >1 sub-sampled (schneller, "
+            "gröber); =1 jeder Pixel; <1 super-sampled."
+        ),
+    ),
+    pixel_step_y: float | None = typer.Option(
+        None,
+        help=(
+            "Optionaler separater Schritt in y-Richtung. Default = pixel_step. "
+            "Für Pano bringt z.B. 0.1 die radialen Boden-Ringe weg."
+        ),
     ),
 ) -> None:
     """Phase 3-4: Bodenebene fitten und Bildpixel auf die Ebene projizieren."""
@@ -312,6 +323,7 @@ def process(
                 plane=plane,
                 max_ground_distance_m=cfg.ortho.max_ground_distance_m,
                 pixel_step=pixel_step,
+                pixel_step_y=pixel_step_y,
             )
             # ENU-Bodenkoordinaten ins UTM verschieben (Translation reicht für
             # kleine Gebiete; Meridian-Konvergenz wird vernachlässigt).

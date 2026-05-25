@@ -132,6 +132,62 @@ def test_project_image_filters_by_distance() -> None:
     assert bool(np.all(tight.distance <= 1.05 + 1e-9))
 
 
+def test_project_image_anisotropic_step() -> None:
+    # pixel_step_y unterschiedlich von pixel_step: andere Strahl-Anzahl.
+    from luftbild.geometry.camera import Camera
+
+    rot = np.array(
+        [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]]
+    )
+    cam = Camera(
+        position=np.array([0.0, 0.0, 10.0]),
+        rotation=rot,
+        focal=0.85,
+        width=20,
+        height=20,
+    )
+    thumb = np.zeros((20, 20, 3), dtype=np.uint8)
+    plane = GroundPlane(a=0.0, b=0.0, c=0.0)
+
+    iso = project_image(cam, thumb, plane, max_ground_distance_m=50.0, pixel_step=1.0)
+    aniso = project_image(
+        cam, thumb, plane,
+        max_ground_distance_m=50.0,
+        pixel_step=1.0,
+        pixel_step_y=0.5,  # y feiner, x gleich -> ~2x mehr Strahlen
+    )
+    assert len(aniso.enu_xy) > 1.5 * len(iso.enu_xy)
+    assert len(aniso.enu_xy) < 3 * len(iso.enu_xy)
+
+
+def test_project_image_super_samples_with_fractional_step() -> None:
+    # pixel_step=0.5 muss 4x so viele Bodenpunkte erzeugen wie pixel_step=1
+    # (jeweils gleiche Sichtbarkeit der Ebene). Farbe per Nearest-Neighbor.
+    from luftbild.geometry.camera import Camera
+
+    rot = np.array(
+        [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]]
+    )
+    cam = Camera(
+        position=np.array([0.0, 0.0, 5.0]),
+        rotation=rot,
+        focal=0.85,
+        width=20,
+        height=20,
+    )
+    thumb = np.zeros((20, 20, 3), dtype=np.uint8)
+    thumb[10, 10] = (200, 100, 50)
+    plane = GroundPlane(a=0.0, b=0.0, c=0.0)
+
+    base = project_image(cam, thumb, plane, max_ground_distance_m=50.0, pixel_step=1.0)
+    fine = project_image(cam, thumb, plane, max_ground_distance_m=50.0, pixel_step=0.5)
+    # 0.5er Schritt erzeugt ungefähr 4x so viele Sample-Positionen
+    # (manche mögen außerhalb max_distance liegen, daher kein exaktes Vielfaches).
+    assert len(fine.enu_xy) > 3 * len(base.enu_xy)
+    # Die Pixel-Mitte (200, 100, 50) muss in den Farben auftauchen.
+    assert ((fine.rgb == [200, 100, 50]).all(axis=1)).any()
+
+
 def test_project_image_dimensions_must_match() -> None:
     from luftbild.geometry.camera import Camera
 

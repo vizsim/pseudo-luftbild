@@ -101,7 +101,8 @@ def project_image(
     thumbnail_rgb: np.ndarray,
     plane: GroundPlane,
     max_ground_distance_m: float,
-    pixel_step: int = 1,
+    pixel_step: float = 1.0,
+    pixel_step_y: float | None = None,
 ) -> ProjectedImage:
     """Pixel eines Bildes auf die Bodenebene projizieren.
 
@@ -113,8 +114,18 @@ def project_image(
         plane: gefittete Bodenebene im selben UTM-System.
         max_ground_distance_m: Pixel jenseits dieser Distanz zur Kamera werden
             verworfen (streifende Geometrie liefert zu wenig Auflösung).
-        pixel_step: Sub-Sampling-Schritt. 1 = jeder Pixel, 4 = jeder 4. in
-            beiden Achsen (16x schneller, geringere Auflösung).
+        pixel_step: Sampling-Schritt im Bild (x-Achse).
+            `>1`  — Sub-Sampling (4 = jeder 4. Pixel in beiden Achsen, 16x
+                  schneller, geringere Auflösung).
+            `=1`  — jeder Pixel.
+            `<1`  — Super-Sampling (0.5 = doppelte Strahldichte je Achse,
+                  4x mehr Bodenpunkte). Farbe der Sub-Pixel kommt per
+                  Nearest-Neighbor aus dem ursprünglichen Bild.
+        pixel_step_y: Optionaler separater Schritt in y-Richtung (Elevation
+            bei Pano). Default ist `pixel_step`. Bei Pano dominiert das
+            radiale Aliasing (`dr/dφ ≈ d²/h` am Bodenring); ein viel
+            kleinerer y-Step (z.B. 0.1) als x-Step räumt die konzentrischen
+            Ringe weg, ohne die Strahlanzahl quadratisch zu sprengen.
     """
     h, w = thumbnail_rgb.shape[:2]
     if (h, w) != (camera.height, camera.width):
@@ -123,7 +134,9 @@ def project_image(
             f"{(camera.width, camera.height)} überein"
         )
 
-    ys, xs = np.mgrid[0:h:pixel_step, 0:w:pixel_step]
+    if pixel_step_y is None:
+        pixel_step_y = pixel_step
+    ys, xs = np.mgrid[0:h:pixel_step_y, 0:w:pixel_step]
     px = xs.ravel().astype(float)
     py = ys.ravel().astype(float)
 
@@ -135,7 +148,10 @@ def project_image(
     distance = np.linalg.norm(diff, axis=1)
     valid &= distance <= max_ground_distance_m
 
-    rgb = thumbnail_rgb[ys.ravel(), xs.ravel()]
+    # Farbe per Nearest-Neighbor — auch bei Sub-Pixel-Schritten valider Index.
+    yi = np.clip(np.round(py).astype(int), 0, h - 1)
+    xi = np.clip(np.round(px).astype(int), 0, w - 1)
+    rgb = thumbnail_rgb[yi, xi]
     return ProjectedImage(
         enu_xy=ground[valid, :2],
         rgb=rgb[valid].astype(np.uint8),
