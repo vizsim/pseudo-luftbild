@@ -161,11 +161,24 @@ def fetch(
             # also das vollständige OpenSfM-JSON.
             from luftbild.api.pointcloud import decompress_cluster
 
-            cluster_ids = {
+            # Cluster ohne URL (manche API-Antworten kommen nur mit id) werden
+            # übersprungen — Bilder bleiben im Cache, aber Phase 3 verwirft sie.
+            cluster_ids: dict[str, str] = {
                 img.sfm_cluster.id: img.sfm_cluster.url
                 for img in all_images
-                if img.sfm_cluster is not None
+                if img.sfm_cluster is not None and img.sfm_cluster.url is not None
             }
+            skipped_no_url = sum(
+                1
+                for img in all_images
+                if img.sfm_cluster is not None and img.sfm_cluster.url is None
+            )
+            if skipped_no_url:
+                console.print(
+                    f"[yellow]Hinweis:[/yellow] {skipped_no_url} Bilder haben "
+                    "einen sfm_cluster ohne URL (von Mapillary nicht bereitgestellt) "
+                    "und werden in Phase 3 verworfen."
+                )
             for cluster_id, url in cluster_ids.items():
                 if cache.read_cluster(sequence_id, cluster_id) is not None:
                     continue
@@ -305,6 +318,34 @@ def process(
             ground_percentile=cfg.ground_plane.ground_percentile,
             ransac_threshold_m=cfg.ground_plane.ransac_threshold_m,
         )
+
+        # Sanity-Check der gefitteten Ebene:
+        # (1) `|c|` zu groß → Ebene viele Meter über/unter dem echten Boden
+        #     (RANSAC fittet vermutlich Häuserwand oder Outlier-Wolke).
+        # (2) Neigung √(a²+b²) zu groß → die "Bodenebene" steht schief, oft
+        #     weil RANSAC eine Hauswand statt den Boden als Ebene gewählt
+        #     hat (typisches Symptom: Pano projiziert eine Wand statt eine
+        #     Vogelperspektive im Mosaik).
+        plane_sane_offset_m = 50.0
+        plane_max_tilt = 0.20  # √(a²+b²); 0.20 ≈ 11.3° Neigung
+        tilt = float((plane.a**2 + plane.b**2) ** 0.5)
+        tilt_deg = float(np.degrees(np.arctan(tilt)))
+        if abs(plane.c) > plane_sane_offset_m:
+            console.print(
+                f"  [yellow]Cluster {cluster_id} verworfen:[/yellow] "
+                f"Ebene-Offset c={plane.c:.1f} m unrealistisch "
+                f"({len(cluster_imgs)} Bilder, RANSAC vermutlich fehl-fit)."
+            )
+            continue
+        if tilt > plane_max_tilt:
+            console.print(
+                f"  [yellow]Cluster {cluster_id} verworfen:[/yellow] "
+                f"Ebene zu schief (Neigung {tilt_deg:.1f}°, "
+                f"a={plane.a:.3f}, b={plane.b:.3f}) — vermutlich auf "
+                f"einer Hauswand gefittet."
+            )
+            continue
+
         img_to_shot = match_shots_to_images(
             cluster_imgs, shots, reference_lla, proj
         )
@@ -312,7 +353,7 @@ def process(
         console.print(
             f"  Cluster {cluster_id}: {len(cluster_imgs)} Bilder, "
             f"{len(img_to_shot)} matchen einen Shot. "
-            f"Ebene c = {plane.c:.2f} m"
+            f"Ebene c={plane.c:.2f} m, Neigung {tilt_deg:.1f}°."
         )
 
         def _project_one(
@@ -416,7 +457,7 @@ def render(
     from rasterio.transform import Affine
 
     from luftbild.geometry.projection import LocalProjection
-    from luftbild.geometry.raster import RasterGrid, accumulate_mosaic
+    from luftbild.geometry.raster import RasterGrid, accumulate_pixels
 
     cfg, cache = _load(config)
 
@@ -432,21 +473,23 @@ def render(
             console.print(f"[yellow]Keine Bilder in Sequenz {sid}.[/yellow]")
             continue
 
-        # EPSG aus reference_lla des ersten Clusters dieser Sequenz ableiten;
-        # alle Sequenzen müssen in derselben UTM-Zone landen, sonst Versatz.
+        # EPSG aus reference_lla des ersten *verfügbaren* Clusters ableiten.
+        # Bei langen Sequenzen kann es viele Cluster ohne URL geben (nicht
+        # gecached) — wir suchen den ersten gecachten.
         cluster_ids = {
             img.sfm_cluster.id for img in images if img.sfm_cluster is not None
         }
-        if not cluster_ids:
-            console.print(f"[yellow]Sequenz {sid}: keine sfm_cluster.[/yellow]")
-            continue
-        cluster_raw = cache.read_cluster(sid, next(iter(cluster_ids)))
+        cluster_raw = None
+        for cid in cluster_ids:
+            cluster_raw = cache.read_cluster(sid, cid)
+            if cluster_raw is not None:
+                break
         if cluster_raw is None:
             console.print(
-                f"[red]Fehler:[/red] Cluster für {sid} nicht im Cache. "
-                f"Zuerst [green]luftbild fetch {sid}[/green]."
+                f"[yellow]Sequenz {sid}: kein gecachter Cluster gefunden — "
+                "übersprungen.[/yellow]"
             )
-            raise typer.Exit(code=1)
+            continue
         cluster = cluster_raw[0] if isinstance(cluster_raw, list) else cluster_raw
         ref = cluster["reference_lla"]
         proj = LocalProjection.for_point(ref["longitude"], ref["latitude"])
@@ -500,17 +543,13 @@ def render(
         f"(EPSG {epsg})."
     )
 
-    with console.status(
-        f"Blende Mosaik (mode={cfg.ortho.blend_mode}) …", spinner="dots"
-    ):
-        mosaic, coverage = accumulate_mosaic(
-            grid, coords, colors,
-            weights=weights, blend_mode=cfg.ortho.blend_mode,
-        )
+    # ---- Tile-basierter Render ----
+    # Statt das ganze Mosaik auf einmal zu akkumulieren (Memory!), berechnen
+    # wir die Pixel-Indizes *einmal* für alle Punkte, sortieren die Punkte
+    # nach Tile-ID, und akkumulieren tile-weise.  Pro Tile bleibt der bincount-
+    # Buffer klein (≈ tile_size² Zellen), das GeoTIFF wird nativ tiled.
+    tile_size = cfg.ortho.tile_size
 
-    # GeoTIFF schreiben: 4 Bänder (R, G, B, Alpha aus coverage), damit nicht
-    # abgedeckte Pixel in QGIS & Co transparent erscheinen statt als Schwarz.
-    # Dateiname enthält die wichtigsten Parameter zur Nachvollziehbarkeit.
     out_dir = Path(cfg.paths.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -519,11 +558,9 @@ def render(
     elif len(sequence_ids) == 1:
         stem = sequence_ids[0]
     else:
-        # Bei mehreren: "multiN_<id1[:6]>_<id2[:6]>..." (begrenzt, sonst zu lang)
         joined = "_".join(s[:6] for s in sequence_ids[:4])
         stem = f"multi{len(sequence_ids)}_{joined}"
 
-    # Parameter-Suffix nur, wenn alle Sequenzen denselben pixel_step hatten.
     name_parts = [stem]
     unique_steps = {(m.get("pixel_step"), m.get("pixel_step_y")) for m in metas}
     if len(unique_steps) == 1 and metas and "pixel_step" in metas[0]:
@@ -534,24 +571,59 @@ def render(
     name_parts.append(cfg.ortho.blend_mode)
     name_parts.append(f"res{cfg.ortho.resolution_m:g}")
     out_path = out_dir / ("_".join(name_parts) + ".tif")
-    transform = Affine(*grid.affine_transform())
 
-    rgba = np.dstack([mosaic, (coverage.astype(np.uint8) * 255)])
-    with rasterio.open(
-        out_path,
-        "w",
-        driver="GTiff",
-        width=grid.width,
-        height=grid.height,
-        count=4,
-        dtype="uint8",
-        crs=f"EPSG:{epsg}",
-        transform=transform,
-        compress="lzw",
-        photometric="rgb",
-    ) as dst:
-        for i in range(4):
-            dst.write(rgba[:, :, i], i + 1)
+    # Pixel-Indizes einmal global berechnen + Out-of-bounds filtern.
+    col_all, row_all = grid.world_to_pixel(coords[:, 0], coords[:, 1])
+    in_bounds = (
+        (col_all >= 0) & (col_all < grid.width)
+        & (row_all >= 0) & (row_all < grid.height)
+    )
+    col_all = col_all[in_bounds]
+    row_all = row_all[in_bounds]
+    colors_in = colors[in_bounds]
+    weights_in = weights[in_bounds]
+
+    n_tiles_x = (grid.width + tile_size - 1) // tile_size
+    n_tiles_y = (grid.height + tile_size - 1) // tile_size
+
+    # Tile-ID pro Punkt; nach Tile sortieren ergibt zusammenhängende Slices.
+    tile_id = (row_all // tile_size).astype(np.int64) * n_tiles_x + (
+        col_all // tile_size
+    ).astype(np.int64)
+    order = np.argsort(tile_id, kind="stable")
+    sorted_tile_id = tile_id[order]
+    sorted_col = col_all[order]
+    sorted_row = row_all[order]
+    sorted_colors = colors_in[order]
+    sorted_weights = weights_in[order]
+
+    unique_tiles, tile_starts = np.unique(sorted_tile_id, return_index=True)
+    tile_ends = np.append(tile_starts[1:], len(sorted_tile_id))
+
+    transform = Affine(*grid.affine_transform())
+    total_covered = 0
+
+    console.print(
+        f"Render in Tiles a {tile_size}x{tile_size} - "
+        f"Raster {n_tiles_x}x{n_tiles_y} Tiles, {len(unique_tiles)} belegt."
+    )
+
+    with (
+        rasterio.open(
+            out_path, "w",
+            driver="GTiff", width=grid.width, height=grid.height,
+            count=4, dtype="uint8",
+            crs=f"EPSG:{epsg}", transform=transform,
+            compress="deflate", predictor=2,
+            tiled=True, blockxsize=tile_size, blockysize=tile_size,
+            photometric="rgb",
+            BIGTIFF="IF_SAFER",
+        ) as dst,
+        console.status(
+            f"Schreibe {len(unique_tiles)} Tiles (mode={cfg.ortho.blend_mode}) …",
+            spinner="dots",
+        ),
+    ):
         dst.colorinterp = [
             rasterio.enums.ColorInterp.red,
             rasterio.enums.ColorInterp.green,
@@ -559,12 +631,36 @@ def render(
             rasterio.enums.ColorInterp.alpha,
         ]
 
-    covered = int(coverage.sum())
+        for tid, ts, te in zip(unique_tiles, tile_starts, tile_ends, strict=True):
+            ty = int(tid // n_tiles_x)
+            tx = int(tid % n_tiles_x)
+            tile_w = min(tile_size, grid.width - tx * tile_size)
+            tile_h = min(tile_size, grid.height - ty * tile_size)
+
+            local_col = sorted_col[ts:te] - tx * tile_size
+            local_row = sorted_row[ts:te] - ty * tile_size
+
+            tile_mosaic, tile_cov = accumulate_pixels(
+                tile_w, tile_h,
+                local_col, local_row,
+                sorted_colors[ts:te],
+                sorted_weights[ts:te],
+                blend_mode=cfg.ortho.blend_mode,
+            )
+            alpha = (tile_cov.astype(np.uint8) * 255)
+            window = rasterio.windows.Window(
+                tx * tile_size, ty * tile_size, tile_w, tile_h
+            )
+            for b in range(3):
+                dst.write(tile_mosaic[:, :, b], b + 1, window=window)
+            dst.write(alpha, 4, window=window)
+            total_covered += int(tile_cov.sum())
+
     total = grid.width * grid.height
     console.print(
         f"Fertig: [green]{out_path}[/green]\n"
-        f"  Abdeckung: {covered:,}/{total:,} Pixel "
-        f"({100 * covered / total:.1f} %)"
+        f"  Abdeckung: {total_covered:,}/{total:,} Pixel "
+        f"({100 * total_covered / total:.1f} %)"
     )
 
 

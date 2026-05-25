@@ -24,10 +24,15 @@ class GeoPoint(BaseModel):
 
 
 class SfmCluster(BaseModel):
-    """Verweis auf die SfM-Punktwolke eines Bildes."""
+    """Verweis auf die SfM-Punktwolke eines Bildes.
+
+    Bei manchen Bildern liefert die Mapillary-API nur die Cluster-ID
+    ohne URL — solche Cluster lassen sich nicht herunterladen, das Bild
+    bleibt aber gültig.
+    """
 
     id: str
-    url: str
+    url: str | None = None
 
 
 class ImageMeta(BaseModel):

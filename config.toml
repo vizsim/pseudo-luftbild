@@ -42,6 +42,9 @@ resolution_m = 0.05
 # "mean" ist vektorisiert und 100-1000x schneller als "median", bei vielen
 # Punkten pro Zelle qualitativ vergleichbar.
 blend_mode = "mean"
+# Tile-Groesse fuer tile-basiertes Rendering. 1024 ist guter Default;
+# kleiner = weniger Memory pro Tile, mehr Python-Overhead.
+tile_size = 1024
 
 [paths]
 cache_dir = "data/cache"

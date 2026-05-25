@@ -223,12 +223,27 @@ null (typ. ±0.1). An den Bildrändern wird das einige Pixel Versatz im
 projizierten Boden geben — relevant, sobald Mosaik-Details gefragt sind
 (Markierungen, Bordsteinkanten). Bei `spherical` entfällt das.
 
-### A4 — Performance bei hoher Auflösung
+### A4 — Performance bei hoher Auflösung (gelöst)
 
-`accumulate_mosaic` mit `mode="median"` läuft eine Python-Schleife über
-alle belegten Zellen. Bei `pixel_step=1` und ~12 M Punkten dauert das
-Mosaik ~15 s. Ideen: vektorisieren via `np.add.reduceat` / `np.bincount`
-auf flachen Cell-Indizes, oder mode-`mean`/`weighted` einführen.
+**Stand:** `render` läuft jetzt tile-basiert (`[ortho].tile_size`, Default
+1024). Punkte werden einmal world→pixel konvertiert, nach Tile-ID
+sortiert, dann pro Tile via `accumulate_pixels` akkumuliert und direkt
+ins GeoTIFF (tiled, `compress="deflate"`) geschrieben. Memory pro Tile
+≈ `tile_size² × 32 Byte` (bincount-Buffer); bei 1024er Tiles also ~33 MB
+unabhängig vom Gesamtraster.
+
+Damit wird eine 286-Bild-Fahrrad-Sequenz (281 M Punkte, 1.3 Mrd Zellen
+@ 5 cm/Pixel, ~2 km² Bounding-Box) in ~3 min gerendert, statt mit OOM
+abzustürzen wie zuvor.
+
+`mean`-Blend mit `np.bincount` ist weiter der Default (100-1000× schneller
+als der ursprüngliche Median-Loop). `median` und `nearest` bleiben für
+Spezialfälle verfügbar.
+
+Optimierungsreserve: Numba/Cython für die Akkumulation (~2-3× möglich,
+aber zusätzliche Dependency), oder parallelisierte Tile-Verarbeitung
+(rasterio braucht single-threaded write, also nur Akkumulation
+parallelisierbar).
 
 ### A5 — robuste bbox-Behandlung
 

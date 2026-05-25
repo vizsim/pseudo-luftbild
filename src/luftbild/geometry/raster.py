@@ -70,6 +70,73 @@ class RasterGrid:
         )
 
 
+def accumulate_pixels(
+    width: int,
+    height: int,
+    col: np.ndarray,
+    row: np.ndarray,
+    colors: np.ndarray,
+    weights: np.ndarray | None = None,
+    blend_mode: str = "mean",
+) -> tuple[np.ndarray, np.ndarray]:
+    """Akkumulations-Kern: Pixel-Indizes -> RGB-Mosaik (width, height).
+
+    Eingabe sind *bereits in-bounds* Pixel-Koordinaten (`col`, `row`) — die
+    Bounds-Prüfung übernimmt der Aufrufer.  So lässt sich diese Funktion
+    auch tile-weise einsetzen (z.B. tile-lokale `col`/`row`).
+    """
+    colors = np.asarray(colors, dtype=float)
+    mosaic = np.zeros((height, width, 3), dtype=np.uint8)
+    coverage = np.zeros((height, width), dtype=bool)
+    if len(col) == 0:
+        return mosaic, coverage
+
+    flat_idx = row.astype(np.int64) * width + col.astype(np.int64)
+    n_cells = width * height
+
+    if blend_mode == "nearest":
+        if weights is None:
+            raise ValueError("blend_mode='nearest' benötigt weights.")
+        w = np.asarray(weights, dtype=float)
+        order = np.argsort(-w)
+        acc = np.zeros((n_cells, 3), dtype=np.uint8)
+        seen = np.zeros(n_cells, dtype=bool)
+        acc[flat_idx[order]] = colors[order].astype(np.uint8)
+        seen[flat_idx[order]] = True
+        return acc.reshape(height, width, 3), seen.reshape(height, width)
+
+    if blend_mode == "mean":
+        count = np.bincount(flat_idx, minlength=n_cells)
+        acc_flat = np.zeros((n_cells, 3), dtype=np.uint8)
+        for ch in range(3):
+            ch_sum = np.bincount(
+                flat_idx, weights=colors[:, ch].astype(float), minlength=n_cells
+            )
+            with np.errstate(invalid="ignore"):
+                means = np.where(count > 0, ch_sum / np.maximum(count, 1), 0.0)
+            acc_flat[:, ch] = np.clip(means, 0, 255).astype(np.uint8)
+        return acc_flat.reshape(height, width, 3), (count > 0).reshape(height, width)
+
+    if blend_mode == "median":
+        order = np.argsort(flat_idx)
+        sorted_idx = flat_idx[order]
+        sorted_colors = colors[order]
+        boundaries = np.searchsorted(
+            sorted_idx, np.unique(sorted_idx), side="right"
+        )
+        starts = np.concatenate([[0], boundaries[:-1]])
+        acc = np.zeros((n_cells, 3), dtype=np.uint8)
+        seen = np.zeros(n_cells, dtype=bool)
+        for cell, start, end in zip(
+            np.unique(sorted_idx), starts, boundaries, strict=True
+        ):
+            acc[cell] = np.median(sorted_colors[start:end], axis=0).astype(np.uint8)
+            seen[cell] = True
+        return acc.reshape(height, width, 3), seen.reshape(height, width)
+
+    raise ValueError(f"Unbekannter blend_mode: {blend_mode!r}")
+
+
 def accumulate_mosaic(
     grid: RasterGrid,
     coords: np.ndarray,
@@ -84,8 +151,8 @@ def accumulate_mosaic(
         coords: UTM-Koordinaten der Punkte (N, 2).
         colors: zugehörige RGB-Farben (N, 3), uint8 oder float.
         weights: optionale Gewichte (N,) — bei "nearest" gewinnt das
-                 kleinste Gewicht (z. B. Kameradistanz). Bei "median" ignoriert.
-        blend_mode: "median" oder "nearest".
+                 kleinste Gewicht (z. B. Kameradistanz).
+        blend_mode: "mean", "median" oder "nearest".
 
     Returns:
         (mosaic, coverage):
@@ -93,74 +160,12 @@ def accumulate_mosaic(
         - coverage: bool-Maske (height, width) — True, wo Daten vorliegen.
     """
     coords = np.asarray(coords, dtype=float)
-    colors = np.asarray(colors, dtype=float)
-
     col, row = grid.world_to_pixel(coords[:, 0], coords[:, 1])
     in_bounds = (
         (col >= 0) & (col < grid.width) & (row >= 0) & (row < grid.height)
     )
-    col, row, colors = col[in_bounds], row[in_bounds], colors[in_bounds]
-
-    mosaic = np.zeros((grid.height, grid.width, 3), dtype=np.uint8)
-    coverage = np.zeros((grid.height, grid.width), dtype=bool)
-    if len(col) == 0:
-        return mosaic, coverage
-
-    flat_idx = row * grid.width + col
-
-    if blend_mode == "nearest":
-        if weights is None:
-            raise ValueError("blend_mode='nearest' benötigt weights.")
-        w = np.asarray(weights, dtype=float)[in_bounds]
-        # Punkte nach Gewicht absteigend sortieren; spätere (kleineres Gewicht)
-        # überschreiben frühere -> kleinstes Gewicht gewinnt.
-        order = np.argsort(-w)
-        acc = np.zeros((grid.height * grid.width, 3), dtype=np.uint8)
-        seen = np.zeros(grid.height * grid.width, dtype=bool)
-        acc[flat_idx[order]] = colors[order].astype(np.uint8)
-        seen[flat_idx[order]] = True
-        mosaic = acc.reshape(grid.height, grid.width, 3)
-        coverage = seen.reshape(grid.height, grid.width)
-        return mosaic, coverage
-
-    if blend_mode == "mean":
-        # Vektorisiert via np.bincount: pro Zelle Summe und Anzahl, dann teilen.
-        # Bei vielen Punkten pro Zelle ist Mean ≈ Median, aber 100-1000x schneller.
-        n_cells = grid.height * grid.width
-        count = np.bincount(flat_idx, minlength=n_cells)
-        acc_flat = np.zeros((n_cells, 3), dtype=np.uint8)
-        for ch in range(3):
-            ch_sum = np.bincount(
-                flat_idx, weights=colors[:, ch].astype(float), minlength=n_cells
-            )
-            with np.errstate(invalid="ignore"):
-                means = np.where(count > 0, ch_sum / np.maximum(count, 1), 0.0)
-            acc_flat[:, ch] = np.clip(means, 0, 255).astype(np.uint8)
-        mosaic = acc_flat.reshape(grid.height, grid.width, 3)
-        coverage = (count > 0).reshape(grid.height, grid.width)
-        return mosaic, coverage
-
-    if blend_mode == "median":
-        # Punkte nach Zellindex gruppieren und je Zelle den Median bilden.
-        # Achtung: Python-Loop über belegte Zellen — bei großen Rastern langsam.
-        # Für reine Performance "mean" wählen.
-        order = np.argsort(flat_idx)
-        sorted_idx = flat_idx[order]
-        sorted_colors = colors[order]
-        boundaries = np.searchsorted(
-            sorted_idx, np.unique(sorted_idx), side="right"
-        )
-        starts = np.concatenate([[0], boundaries[:-1]])
-        acc = np.zeros((grid.height * grid.width, 3), dtype=np.uint8)
-        seen = np.zeros(grid.height * grid.width, dtype=bool)
-        for cell, start, end in zip(
-            np.unique(sorted_idx), starts, boundaries, strict=True
-        ):
-            median_color = np.median(sorted_colors[start:end], axis=0)
-            acc[cell] = median_color.astype(np.uint8)
-            seen[cell] = True
-        mosaic = acc.reshape(grid.height, grid.width, 3)
-        coverage = seen.reshape(grid.height, grid.width)
-        return mosaic, coverage
-
-    raise ValueError(f"Unbekannter blend_mode: {blend_mode!r}")
+    col, row, colors_in = col[in_bounds], row[in_bounds], colors[in_bounds]
+    weights_in = None if weights is None else np.asarray(weights)[in_bounds]
+    return accumulate_pixels(
+        grid.width, grid.height, col, row, colors_in, weights_in, blend_mode
+    )

@@ -53,6 +53,10 @@ class OrthoConfig(BaseModel):
     max_ground_distance_m: float = 25.0
     resolution_m: float = 0.05
     blend_mode: str = "median"
+    # Tile-Groesse fuer tile-basiertes Rendering (Memory pro Tile etwa
+    # tile_size^2 * 32 Byte fuer bincount-Buffer). 1024 ist guter Trade-off
+    # zwischen Overhead und Memory.
+    tile_size: int = 1024
 
 
 class PathsConfig(BaseModel):
