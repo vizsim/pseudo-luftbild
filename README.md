@@ -106,13 +106,22 @@ verifiziert:
 - **Phase 2 (`fetch`)** — bbox-Schnitt-Bilder, OpenSfM-Cluster (komplett)
   und Thumbnails laden.
 - **Phase 3 (`process`)** — Bodenebene-Fit im lokalen SfM-ENU-System
-  (numerisch stabil), Bild-zu-Shot-Mapping über `capture_time`,
-  Pixel-Strahl-Schnitt auf die Ebene, Ergebnis je Bild als
-  `(utm_xy, rgb, distance)` im Cache. Mit `--pixel-step` lässt sich
-  Auflösung vs. Laufzeit abwägen (Default 2, kleiner = dichter).
+  (numerisch stabil) mit Sanity-Check (`|c|<50 m`, Neigung `<11°`),
+  Bild-zu-Shot-Mapping über räumliche Nähe (nicht `capture_time` — das
+  Format variiert zwischen Clustern), Pixel-Strahl-Schnitt auf die
+  Ebene, Ergebnis je Bild als `(utm_xy, rgb, distance)` im Cache.
+  Multi-Cluster pro Sequenz wird unterstützt. Mit `--pixel-step`
+  (Default 1.0) und `--pixel-step-y` (separater y-Step für Pano-AA)
+  lässt sich Auflösung vs. Laufzeit abwägen.
 - **Phase 5 (`render`)** — alle projizierten Bodenpunkte zum UTM-Mosaik
-  blenden (Median oder „nearest"), als georeferenziertes GeoTIFF
-  (RGB + Alpha) schreiben.
+  blenden (`mean`/`median`/`nearest`), tile-basiert (`[ortho].tile_size`,
+  Default 1024) als georeferenziertes GeoTIFF (RGB + Alpha) schreiben.
+  Tile-Render hält Memory pro Tile bei ~32 MB, unabhängig von der
+  Gesamt-Rastergröße — auch 1 Mrd+ Zellen-Raster sind kein Problem.
+  Multi-Sequenz: `render <seq1> <seq2> …` kombiniert alle.
+- **`fetch --full-sequence`** — lädt nicht nur den bbox-Schnitt einer
+  Sequenz, sondern alle Bilder. Empfohlen für lange Pano-Sequenzen
+  (Fußgänger 100+ Bilder, Fahrrad 300+ Bilder).
 
 Unterstützte Kameratypen: **perspective** (Smartphone, Action-Cam) und
 **spherical** (360°-Pano, equirectangular). Pano-Aufnahmen liefern echte

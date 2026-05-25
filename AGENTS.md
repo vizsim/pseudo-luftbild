@@ -117,9 +117,29 @@ data/output/
   Sequenz. `process` gruppiert Bilder nach `sfm_cluster.id` und fittet
   pro Cluster eine eigene Bodenebene (Mapillary teilt lange Sequenzen
   auf mehrere SfM-Cluster mit eigenen `reference_lla` auf). Pano-
-  Sequenzen haben oft 50-150 Bilder über 2-3 Cluster — innerhalb einer
-  Sequenz gibt es keinen GPS-Drift, daher ergibt sich ein durchgängiger,
+  Sequenzen haben oft 50-150 Bilder über 2-3 Cluster, Fahrrad-Sequenzen
+  auch mal 300+ Bilder über 30+ Cluster — innerhalb einer Sequenz gibt
+  es keinen GPS-Drift, daher ergibt sich ein durchgängiger,
   konsistenter Straßenkorridor.
+- **Bodenebene-Sanity-Check in `process`** — pro Cluster werden zwei
+  Plausibilitätsprüfungen gemacht und der Cluster verworfen, wenn:
+  (1) `|plane.c| > 50 m` (Ebene liegt absurd weit über/unter dem
+  reference_lla, RANSAC vermutlich Häuserwand oder Outlier-Wolke)
+  oder (2) `√(a²+b²) > 0.2` (Neigung > 11.3°, die "Bodenebene" steht
+  schief).
+- **Tile-basiertes Rendering** — `render` schreibt das GeoTIFF tile-weise
+  (Default `[ortho].tile_size = 1024`).  Memory pro Tile ≈ 32 MB,
+  unabhängig von der Gesamt-Rastergröße. Damit funktioniert auch ein
+  1.3-Mrd-Zellen-Raster (~2 km² bei 5 cm) ohne OOM. Output ist nativ
+  tiled GeoTIFF mit `compress="deflate"`.
+- **Output-Naming** — `<seq_id>_step{x}{_y{y}}_{blend}_res{r}.tif`
+  (`process` schreibt seine Parameter in `<seq_id>/process_meta.json`,
+  `render` zieht sie daraus). Bei Multi-Sequenz: `multi{N}_<id1[:6]>_…`
+  oder via `--name <custom>`.
+- **Cluster ohne URL werden toleriert** — manche Mapillary-Antworten
+  liefern `sfm_cluster.id` ohne `url`. `SfmCluster.url` ist optional;
+  `fetch` überspringt diese Cluster mit Warnung, `process` filtert
+  betroffene Bilder, `render` ignoriert sie.
 - **Alle Geometrie-Bausteine** in `geometry/` — implementiert und durch
   Unit-Tests mit synthetischen Daten abgedeckt.
 
@@ -165,6 +185,20 @@ data/output/
   Ringe am Mosaik-Rand, selbst bei `pixel_step=1`. Korrekturen wären
   anti-aliased Rendering (Strahl als Fläche) oder `pixel_step<1` (Super-
   Sampling). Geometrisch korrekt, nur visuell sichtbar.
+- **Sichtbarkeit der Pano-Ringe hängt von der Bildüberlappung ab:**
+  Bei dichten Pano-Sequenzen (Fußgänger, viele Aufnahmen je
+  Bodenstelle) verschmelzen die Ring-Strukturen verschiedener Aufnahmen
+  zu einer durchgehenden Fläche. Bei schnellen Sequenzen (Fahrrad mit
+  größeren Abständen zwischen Aufnahmen) bleiben einzelne Pano-Ringe
+  sichtbar und sehen wie Spinnennetz-/Wand-Artefakte aus. Fix: dichteres
+  Sampling via `--pixel-step-y 0.3` (kostet ~3× Process-Zeit) oder
+  echtes Footprint-Sampling (A2).
+- **RANSAC ist stochastisch:** `geometry/ground_plane.py::fit_ground_plane`
+  nutzt `np.random.default_rng()` ohne Seed — zwei aufeinanderfolgende
+  Process-Läufe können leicht andere Bodenebenen ergeben. Bei dichten
+  Punktwolken ist die Streuung klein, bei kleinen Clustern (~5 Bilder)
+  manchmal sichtbar.  Für reproduzierbare Ergebnisse wäre ein fester
+  Seed in `cli/main.py::process` (5-Zeiler) sinnvoll.
 
 ---
 
