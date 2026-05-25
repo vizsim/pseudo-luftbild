@@ -136,7 +136,13 @@ def project_image(
 
     if pixel_step_y is None:
         pixel_step_y = pixel_step
-    ys, xs = np.mgrid[0:h:pixel_step_y, 0:w:pixel_step]
+
+    # Bei Pano (spherical): die obere Bildhälfte zeigt überwiegend in den
+    # Himmel — diese Strahlen treffen die Bodenebene nie. Wir samplen mit
+    # 10 % Sicherheitspuffer für Kamera-Tilt nur die untere ~55 % des Bildes.
+    # Bei perspective bleibt der volle Bildbereich.
+    y_start = h * 0.45 if camera.projection_type == "spherical" else 0.0
+    ys, xs = np.mgrid[y_start:h:pixel_step_y, 0:w:pixel_step]
     px = xs.ravel().astype(float)
     py = ys.ravel().astype(float)
 

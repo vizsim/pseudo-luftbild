@@ -206,10 +206,11 @@ def process(
     sequence_id: str = typer.Argument(..., help="ID der zu verarbeitenden Sequenz"),
     config: str = typer.Option("config.toml", help="Pfad zur config.toml"),
     pixel_step: float = typer.Option(
-        2.0,
+        1.0,
         help=(
             "Sampling-Schritt im Bild (x-Achse). >1 sub-sampled (schneller, "
-            "gröber); =1 jeder Pixel; <1 super-sampled."
+            "gröber); =1 jeder Pixel (Default, guter Speed/Quality-Kompromiss); "
+            "<1 super-sampled."
         ),
     ),
     pixel_step_y: float | None = typer.Option(
@@ -334,6 +335,16 @@ def process(
             projected_count += 1
             point_count += len(utm_xy)
 
+    # Process-Parameter mitspeichern, damit render sie in den Dateinamen
+    # aufnehmen kann (Nachvollziehbarkeit verschiedener Läufe).
+    cache.write_process_meta(
+        sequence_id,
+        {
+            "pixel_step": float(pixel_step),
+            "pixel_step_y": float(pixel_step_y if pixel_step_y is not None else pixel_step),
+        },
+    )
+
     console.print(
         f"Fertig: {projected_count} Bilder projiziert "
         f"({point_count:,} Bodenpunkte gesamt).\n"
@@ -420,9 +431,22 @@ def render(
 
     # GeoTIFF schreiben: 4 Bänder (R, G, B, Alpha aus coverage), damit nicht
     # abgedeckte Pixel in QGIS & Co transparent erscheinen statt als Schwarz.
+    # Dateiname enthält die wichtigsten Parameter zur Nachvollziehbarkeit.
     out_dir = Path(cfg.paths.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{sequence_id}_ortho.tif"
+
+    meta = cache.read_process_meta(sequence_id) or {}
+    name_parts = [sequence_id]
+    if "pixel_step" in meta:
+        name_parts.append(f"step{meta['pixel_step']:g}")
+        if (
+            "pixel_step_y" in meta
+            and meta["pixel_step_y"] != meta["pixel_step"]
+        ):
+            name_parts.append(f"y{meta['pixel_step_y']:g}")
+    name_parts.append(cfg.ortho.blend_mode)
+    name_parts.append(f"res{cfg.ortho.resolution_m:g}")
+    out_path = out_dir / ("_".join(name_parts) + ".tif")
     transform = Affine(*grid.affine_transform())
 
     rgba = np.dstack([mosaic, (coverage.astype(np.uint8) * 255)])

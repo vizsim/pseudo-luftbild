@@ -35,8 +35,10 @@ ransac_threshold_m = 0.20
 max_ground_distance_m = 25.0
 # Auflösung des Ausgaberasters in Metern pro Pixel.
 resolution_m = 0.05
-# Methode zum Auflösen von Überlappungen: "nearest" oder "median".
-blend_mode = "median"
+# Methode zum Auflösen von Überlappungen: "mean", "median" oder "nearest".
+# "mean" ist vektorisiert und 100-1000x schneller als "median", bei vielen
+# Punkten pro Zelle qualitativ vergleichbar.
+blend_mode = "mean"
 
 [paths]
 cache_dir = "data/cache"

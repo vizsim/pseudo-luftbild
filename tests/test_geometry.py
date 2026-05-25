@@ -217,6 +217,18 @@ def test_accumulate_mosaic_median() -> None:
     assert tuple(mosaic[row[0], col[0]]) == (20, 20, 20)
 
 
+def test_accumulate_mosaic_mean() -> None:
+    grid = RasterGrid.from_bounds(0.0, 0.0, 2.0, 2.0, resolution_m=1.0)
+    coords = np.array([[0.5, 0.5], [0.5, 0.5], [0.5, 0.5]])
+    colors = np.array([[10, 10, 10], [20, 20, 20], [30, 30, 30]])
+
+    mosaic, coverage = accumulate_mosaic(grid, coords, colors, blend_mode="mean")
+    col, row = grid.world_to_pixel(np.array([0.5]), np.array([0.5]))
+    assert coverage[row[0], col[0]]
+    # Mittelwert = 20 ± Rundung.
+    assert tuple(mosaic[row[0], col[0]]) == (20, 20, 20)
+
+
 def test_accumulate_mosaic_ignores_out_of_bounds() -> None:
     grid = RasterGrid.from_bounds(0.0, 0.0, 2.0, 2.0, resolution_m=1.0)
     coords = np.array([[100.0, 100.0]])  # weit außerhalb

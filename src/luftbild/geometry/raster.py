@@ -3,7 +3,10 @@
 Jeder projizierte Bildpixel hat eine UTM-Bodenkoordinate und eine Farbe.
 Diese werden in ein regelmäßiges Raster einsortiert. Überlappungen mehrerer
 Bilder werden je nach Modus aufgelöst:
-- "median":  robuster Median je Zelle (unterdrückt fahrende Objekte)
+- "mean":    Mittelwert je Zelle (vektorisiert, schnell, smoothed; bei
+             vielen Punkten pro Zelle praktisch identisch mit median)
+- "median":  echter Median (robuster gegen Outlier, aber Python-Loop
+             über die Zellen → bei vielen Zellen langsam)
 - "nearest": Beitrag der Kamera mit dem geringsten Abstand gewinnt
 """
 
@@ -120,8 +123,27 @@ def accumulate_mosaic(
         coverage = seen.reshape(grid.height, grid.width)
         return mosaic, coverage
 
+    if blend_mode == "mean":
+        # Vektorisiert via np.bincount: pro Zelle Summe und Anzahl, dann teilen.
+        # Bei vielen Punkten pro Zelle ist Mean ≈ Median, aber 100-1000x schneller.
+        n_cells = grid.height * grid.width
+        count = np.bincount(flat_idx, minlength=n_cells)
+        acc_flat = np.zeros((n_cells, 3), dtype=np.uint8)
+        for ch in range(3):
+            ch_sum = np.bincount(
+                flat_idx, weights=colors[:, ch].astype(float), minlength=n_cells
+            )
+            with np.errstate(invalid="ignore"):
+                means = np.where(count > 0, ch_sum / np.maximum(count, 1), 0.0)
+            acc_flat[:, ch] = np.clip(means, 0, 255).astype(np.uint8)
+        mosaic = acc_flat.reshape(grid.height, grid.width, 3)
+        coverage = (count > 0).reshape(grid.height, grid.width)
+        return mosaic, coverage
+
     if blend_mode == "median":
         # Punkte nach Zellindex gruppieren und je Zelle den Median bilden.
+        # Achtung: Python-Loop über belegte Zellen — bei großen Rastern langsam.
+        # Für reine Performance "mean" wählen.
         order = np.argsort(flat_idx)
         sorted_idx = flat_idx[order]
         sorted_colors = colors[order]

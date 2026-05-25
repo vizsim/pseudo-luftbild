@@ -107,6 +107,22 @@ class Cache:
 
     # --- Phase 3: projizierte Bodenpunkte je Bild --------------------------
 
+    def process_meta_path(self, sequence_id: str) -> Path:
+        return self.sequence_dir(sequence_id) / "process_meta.json"
+
+    def write_process_meta(
+        self, sequence_id: str, meta: dict[str, float]
+    ) -> None:
+        """Process-Parameter (z.B. pixel_step) für Phase 5 ablegen."""
+        self.process_meta_path(sequence_id).write_text(json.dumps(meta, indent=2))
+
+    def read_process_meta(self, sequence_id: str) -> dict[str, float] | None:
+        path = self.process_meta_path(sequence_id)
+        if not path.exists():
+            return None
+        data: dict[str, float] = json.loads(path.read_text())
+        return data
+
     def projected_path(self, sequence_id: str, image_id: str) -> Path:
         d = self.sequence_dir(sequence_id) / "projected"
         d.mkdir(parents=True, exist_ok=True)

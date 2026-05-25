@@ -116,10 +116,37 @@ Vogelperspektive aus jedem Bild und brauchen deutlich weniger Bilder für
 denselben Bereich. Steuerung via `[sequences].allowed_camera_types` in
 `config.toml`.
 
+## Performance
+
+Gemessen am Pariser Platz, 6 Pano-Bilder (Ricoh Theta X, 2048×1024
+Thumbnails), 1500×1100-Mosaik bei 5 cm/Pixel, EPSG 32633.
+
+| `--pixel-step` | `--pixel-step-y` | process | render | gesamt | Coverage | Qualität |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2 | (= 2) | 4.5 s | 1.7 s | **6 s** | 17.5 % | grobe Ringe |
+| **1** | (= 1) | 13.1 s | 3.7 s | **17 s** | 31.5 % | mittel — Default |
+| 1 | 0.5 | 25.9 s | 6.0 s | **32 s** | 42.9 % | feine Ringe |
+| 1 | 0.3 | 41.9 s | 10.1 s | **52 s** | 52.8 % | nahezu rein |
+
+Daumenregel: linear hochrechnen auf andere Bildzahlen
+(`step=1` mit 10 Panos ≈ 28 s).
+
+Output-Dateinamen enthalten die Parameter:
+`<seq_id>_step{x}{_y{y}}_{blend}_res{res}.tif` — so behält man Läufe
+auseinander.
+
+**Blend-Modi** (`[ortho].blend_mode` in `config.toml`):
+
+- `mean` *(Default, schnell)* — vektorisiert via `np.bincount`. Bei
+  vielen Punkten pro Zelle praktisch identisch mit Median.
+- `median` — echt robust gegen Outlier (z.B. fahrende Autos), aber
+  Python-Loop über belegte Zellen → 100–1000× langsamer als `mean`.
+- `nearest` — Beitrag der Kamera mit kleinster Distanz gewinnt.
+
 Offene Polish-Punkte: radiometrische Angleichung zwischen Quellbildern
 (sichtbare Helligkeits-Kanten an Bildgrenzen), Berücksichtigung der
 radialen Verzeichnung (`k1, k2`) für perspective, anti-aliased
-Pano-Rendering (azimutales Aliasing am Boden-Ring) — siehe
+Pano-Rendering (azimutales Restmuster am Boden-Ring) — siehe
 [AGENTS.md](AGENTS.md).
 
 ## Lizenz / Daten
