@@ -1,0 +1,41 @@
+# Konfiguration der luftbild-Pipeline.
+# Alle Parameter haben sinnvolle Defaults; hier nur überschreiben, was nötig ist.
+
+[area]
+# Testgebiet als Bounding-Box: min_lon, min_lat, max_lon, max_lat (WGS84).
+# WICHTIG: Die bbox-Fläche muss kleiner als 0.01 Grad² sein (Mapillary-Limit).
+# Default unten: ein kleiner Ausschnitt in Berlin-Mitte (gut abgedeckt).
+bbox = [13.3775, 52.5160, 13.3783, 52.5165]
+
+[sequences]
+# Mindest-Bildqualität (Mapillary quality_score, 0..1), um eine Sequenz zu listen.
+min_quality_score = 0.2
+# Nur perspektivische Kameras zulassen? (true = 360°-Panoramen ausschließen)
+perspective_only = true
+# Mindestanzahl Bilder, damit eine Sequenz als brauchbar gilt.
+min_images = 10
+
+[fetch]
+# Welche Thumbnail-Größe heruntergeladen wird: 256, 512, 1024, 2048 oder "original".
+thumb_size = "2048"
+# Anzahl paralleler Downloads.
+concurrency = 8
+
+[ground_plane]
+# Höhenperzentil (0..1) zur Auswahl bodennaher Punkte für den Ebenen-Fit.
+ground_percentile = 0.15
+# RANSAC-Toleranz in Metern: max. Abstand eines Punktes zur Ebene als Inlier.
+ransac_threshold_m = 0.20
+
+[ortho]
+# Maximale Bodenentfernung von der Kamera in Metern, die noch projiziert wird.
+# Weiter entfernte Pixel haben zu geringe Auflösung (streifende Geometrie).
+max_ground_distance_m = 25.0
+# Auflösung des Ausgaberasters in Metern pro Pixel.
+resolution_m = 0.05
+# Methode zum Auflösen von Überlappungen: "nearest" oder "median".
+blend_mode = "median"
+
+[paths]
+cache_dir = "data/cache"
+output_dir = "data/output"

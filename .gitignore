@@ -1,0 +1,29 @@
+# Secrets — niemals committen
+.env
+*.token
+
+# Projekt-Cache und Ausgaben
+data/cache/
+data/output/
+*.tif
+*.tiff
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+build/
+
+# Tooling
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
