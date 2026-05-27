@@ -9,6 +9,20 @@ Ergebnisse und projiziert die Bildpixel auf eine geschätzte Fahrbahnebene.
 Gedacht für Straßenzüge (Fahrbahn, Markierungen, Gehwege), **nicht** für
 flächendeckende Draufsichten oder Häuserdächer.
 
+## Beispiel-Output
+
+L-förmiger Straßenzug am Berliner Pariser Platz — aus einer einzigen
+Pano-Sequenz (Ricoh Theta X, ~130 Bilder, 2 SfM-Cluster), 5 cm/Pixel
+georeferenziertes GeoTIFF, Auflösung der Pflasterstein-Muster und
+einzelner Personen sichtbar:
+
+![Pariser Platz – lange Fußgänger-Pano-Sequenz](docs/images/01_pano_long_sequence_pariser_platz.jpg)
+
+Detail-Crop bei voller 5 cm-Auflösung — Touristen, Beschilderungs-Schatten,
+einzelne Pflastersteine erkennbar:
+
+![Pano-Detail bei 5 cm/Pixel](docs/images/02_pano_detail_5cm.jpg)
+
 ## Setup
 
 Voraussetzung: [uv](https://docs.astral.sh/uv/) und Python ≥ 3.11.
@@ -175,6 +189,69 @@ Offene Polish-Punkte: radiometrische Angleichung zwischen Quellbildern
 radialen Verzeichnung (`k1, k2`) für perspective, anti-aliased
 Pano-Rendering (azimutales Restmuster am Boden-Ring) — siehe
 [AGENTS.md](AGENTS.md).
+
+## Möglichkeiten und Grenzen
+
+### Was am besten klappt
+
+**Eine lange Pano-Sequenz mit dichter Aufnahmefolge** — z. B. ein Fußgänger
+mit einer 360°-Kamera (Theta X, Insta360 etc.), der gemächlich einen
+Straßenzug abgeht. Innerhalb einer Sequenz ist die SfM-Geometrie sehr
+präzise (Mapillary's eigene OpenSfM-Rekonstruktion), und die hohe
+Aufnahmedichte sorgt dafür, dass sich die einzelnen Pano-Projektionen zu
+einer durchgehenden Vogelperspektive verschmelzen.
+
+Siehe Hero-Bild oben — das ist *eine* Sequenz, *ohne* Stitching zwischen
+mehreren.
+
+### Grenze 1 — Multi-Sequenz: GPS-Drift zwischen Aufnahmen
+
+Mapillary rekonstruiert jede Sequenz **unabhängig**. Verschiedene Sequenzen
+desselben Orts driften gegeneinander um typisch **5-15 m** (GPS-Genauigkeit
+des Referenzpunktes). Wenn man mehrere Sequenzen kombiniert
+(`luftbild render <seq1> <seq2> …`), sieht man das deutlich — hier 4
+verschiedene Pano-Aufnahmen vom Pariser Platz, sechs sichtbare
+Aufnahmepunkte mit klarem Versatz:
+
+![Multi-Sequenz mit GPS-Drift](docs/images/03_multi_sequence_gps_drift.jpg)
+
+Echte Co-Registrierung zwischen Sequenzen würde Feature-Matching +
+Bündelausgleich brauchen — also „luftbild macht selbst SfM nach", was wir
+bewusst vermeiden. Für jetzt: **eine lange Sequenz schlägt mehrere kurze**.
+
+### Grenze 2 — Schnelle Sequenzen mit Aufnahme-Lücken (Fahrrad)
+
+Bei einer Fahrrad-Aufnahme (Tempo ~10-20 km/h, größere Abstände zwischen
+Pano-Aufnahmen) klappt die Vogelperspektive *stellenweise* gut — hier ein
+Abschnitt der Hermannstraße mit klar erkennbarer Asphaltfläche, blauen
+Pano-Markern und parkenden Autos:
+
+![Fahrrad-Sequenz — guter Abschnitt](docs/images/04a_bike_hermannstrasse_clean.jpg)
+
+Aber an Stellen mit großen Abständen zwischen Aufnahmen bleiben die
+einzelnen Pano-Projektionen sichtbar als „Spinnennetz" — das ist das
+A2-Aliasing aus [AGENTS.md](AGENTS.md), das bei dichter Aufnahmefolge in
+einer Fläche verschwindet, bei dünner Aufnahmefolge aber nicht:
+
+![Fahrrad-Sequenz — Spinnennetz-Aliasing](docs/images/04b_bike_aliasing.jpg)
+
+Fix wäre ein engerer `--pixel-step-y` (z. B. `0.3` statt `1.0` Default) —
+löst das Problem geometrisch korrekt, kostet aber ~3× Process-Zeit.
+Außerdem würde Footprint-Sampling (Strahl als Fläche statt Punkt) das
+azimutale Restmuster ebenfalls eliminieren — siehe A2 in AGENTS.md.
+
+### Was prinzipiell *nicht* funktioniert
+
+- **Häuserdächer, Innenhöfe, Bereiche abseits des Aufnahmewegs** — die
+  Kamera muss draufgeschaut haben.
+- **Hochhausschluchten mit verdecktem GPS** — Mapillary-SfM hat dann
+  schlechtere Posen, die Bodenebene kann schief gefittet werden.
+  Der Sanity-Check in `process` (`|c| < 50 m`, Neigung `< 11°`) filtert
+  die schlimmsten Fälle aus, aber subtile Verkippung bleibt.
+- **Echte topografische Variation** — wir fitten *eine* Bodenebene pro
+  SfM-Cluster. An Hügeln/Steigungen wird's ungenau. Multi-Cluster
+  innerhalb einer langen Sequenz hilft etwas (jeder Cluster hat seine
+  eigene Ebene), aber kein Ersatz für ein echtes Geländemodell.
 
 ## Lizenz / Daten
 
