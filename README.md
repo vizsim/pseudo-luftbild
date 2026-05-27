@@ -16,7 +16,13 @@ Pano-Sequenz (Ricoh Theta X, ~130 Bilder, 2 SfM-Cluster), 5 cm/Pixel
 georeferenziertes GeoTIFF, Auflösung der Pflasterstein-Muster und
 einzelner Personen sichtbar:
 
-![Pariser Platz – lange Fußgänger-Pano-Sequenz](docs/images/01_pano_long_sequence_pariser_platz.jpg)
+| Orthophoto (reines Mosaik) | dasselbe über OSM-Carto-Basemap |
+| --- | --- |
+| ![Pariser Platz – Pano-Mosaik](docs/images/01_pano_long_sequence_pariser_platz.jpg) | ![dasselbe georeferenziert über OpenStreetMap](docs/images/01b_pano_long_sequence_osm.jpg) |
+
+Rechts liegt dasselbe Mosaik georeferenziert über OpenStreetMap — die
+L-Form deckt sich mit dem realen Straßenverlauf (Brandenburger Tor im
+Knick, Dorotheenstraße oben, Tiergarten-Grün links).
 
 Detail-Crop bei voller 5 cm-Auflösung — Touristen, Beschilderungs-Schatten,
 einzelne Pflastersteine erkennbar:
@@ -288,6 +294,17 @@ KI-Assistenten in der IDE gedacht, hilft aber auch menschlichen Mitwirkenden.
 
 ## Lizenz / Daten
 
-Mapillary-Bilder stehen unter CC BY-SA. Daraus abgeleitete Orthophotos
-erben diese Bedingungen (Namensnennung + Weitergabe unter gleichen
-Bedingungen).
+**Code:** Dieses Projekt steht unter der **GNU Affero General Public
+License v3.0 oder später** (AGPL-3.0-or-later) — siehe [LICENSE](LICENSE).
+Die AGPL verlangt insbesondere, dass auch bei Bereitstellung als
+Netzwerkdienst der Quelltext (inkl. Änderungen) zugänglich gemacht wird.
+
+**Daten:** Mapillary-Bilder stehen unter CC BY-SA. Daraus abgeleitete
+Orthophotos erben diese Bedingungen (Namensnennung + Weitergabe unter
+gleichen Bedingungen) — unabhängig von der Code-Lizenz. Wer Mosaike
+veröffentlicht, muss also sowohl die AGPL (für etwaigen mitgelieferten
+Code) als auch CC BY-SA (für die Bilddaten) beachten.
+
+Die OSM-Carto-Basemap im Beispielbild oben stammt von OpenStreetMap
+(© OpenStreetMap contributors, ODbL) und dient nur der Illustration der
+Georeferenzierung.
