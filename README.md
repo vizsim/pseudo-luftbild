@@ -51,97 +51,61 @@ Im Zweifel bbox kleiner wählen. Der Default in `config.toml` ist ein
 
 ## Nutzung
 
-Die Pipeline ist in Phasen aufgeteilt. Jede Phase schreibt ihr Ergebnis in
-einen Cache, sodass teure Schritte (API-Downloads) nicht wiederholt werden:
+Vier Befehle, die nacheinander laufen. Jeder schreibt sein Ergebnis in einen
+Cache, sodass teure Schritte (API-Downloads) nicht wiederholt werden:
 
 ```bash
-# Phase 1 — Sequenzen im Gebiet finden und nach Qualität ranken
+# Sequenzen im Gebiet finden und nach Qualität ranken
 uv run luftbild list-sequences
 
-# Phase 2 — Bilder + SfM-Punktwolken einer gewählten Sequenz laden
+# Bild-Metadaten, SfM-Cluster und Thumbnails einer Sequenz laden
 uv run luftbild fetch <SEQUENZ-ID>
+#   --full-sequence  lädt die komplette Sequenz statt nur den bbox-Schnitt
 
-# Phase 3-4 — Bodenebene fitten, Bildpixel projizieren
+# Bodenebene fitten und Bildpixel auf die Ebene projizieren
 uv run luftbild process <SEQUENZ-ID>
+#   --pixel-step / --pixel-step-y  steuern Auflösung vs. Laufzeit
 
-# Phase 5 — Orthophoto-Mosaik als GeoTIFF schreiben
+# Orthophoto-Mosaik als georeferenziertes GeoTIFF schreiben
 uv run luftbild render <SEQUENZ-ID>
 
-# Multi-Sequenz: mehrere Sequenzen zu einem Mosaik kombinieren
-# (jede Sequenz zuvor mit `fetch` + `process` cachen)
+# Mehrere Sequenzen zu einem Mosaik kombinieren
+# (jede Sequenz zuvor mit fetch + process cachen)
 uv run luftbild render <SEQ-1> <SEQ-2> <SEQ-3> …
 
-# Alle Phasen am Stück
+# Alle Schritte am Stück
 uv run luftbild run-all
 ```
 
-## Projektstruktur
+## Funktionsumfang
 
-```text
-src/luftbild/
-  config.py            Konfiguration (.env + config.toml)
-  cache.py             Dateibasierter Phasen-Cache
-  sequences.py         Phase 1: Sequenzen aggregieren und ranken
-  processing.py        Phase 3: Bodenebenen-Fit + Pixel-Projektion je Bild
-  api/
-    client.py          Mapillary-Graph-API-Client
-    models.py          Pydantic-Modelle der API-Entities
-    pointcloud.py      sfm_cluster dekomprimieren und parsen
-  geometry/
-    projection.py      WGS84 <-> UTM
-    camera.py          OpenSfM-Kameramodell, Pixel -> Strahl
-    ground_plane.py    Bodenebenen-Fit (RANSAC), Strahl-Ebene-Schnitt
-    raster.py          Rasterung zum Orthophoto-Mosaik
-  cli/main.py          Kommandozeile (typer)
-tests/                 pytest-Tests (synthetische Daten, kein Netzwerk)
-```
+Die Kernpipeline ist durchgängig implementiert und gegen echte
+Mapillary-Daten verifiziert:
 
-## Entwicklung
-
-```bash
-uv run pytest          # Tests
-uv run ruff check .    # Linting
-uv run mypy src        # Typprüfung
-```
-
-Wer (oder was) an diesem Projekt weiterentwickelt, sollte zuerst
-[`AGENTS.md`](AGENTS.md) lesen — dort stehen Architektur, der genaue
-Umsetzungsstand, die priorisierten offenen Aufgaben und die
-projektspezifischen Konventionen. Die Datei ist primär als Kontext für
-KI-Assistenten in der IDE gedacht, hilft aber auch menschlichen Mitwirkenden.
-
-## Stand der Umsetzung
-
-Alle Phasen sind durchgängig implementiert und gegen echte Mapillary-Daten
-verifiziert:
-
-- **Phase 1 (`list-sequences`)** — Bilder in der bbox finden und Sequenzen
-  ranken.
-- **Phase 2 (`fetch`)** — bbox-Schnitt-Bilder, OpenSfM-Cluster (komplett)
-  und Thumbnails laden.
-- **Phase 3 (`process`)** — Bodenebene-Fit im lokalen SfM-ENU-System
+- **`list-sequences`** — findet Bilder in der bbox, aggregiert sie zu
+  Sequenzen und rankt nach Qualität.
+- **`fetch`** — lädt Bild-Metadaten, OpenSfM-Cluster (komplett) und
+  Thumbnails. `--full-sequence` lädt die ganze Sequenz statt nur den
+  bbox-Schnitt (empfohlen für lange Pano-Sequenzen: Fußgänger 100+,
+  Fahrrad 300+ Bilder).
+- **`process`** — fittet die Bodenebene im lokalen SfM-ENU-System
   (numerisch stabil) mit Sanity-Check (`|c|<50 m`, Neigung `<11°`),
-  Bild-zu-Shot-Mapping über räumliche Nähe (nicht `capture_time` — das
-  Format variiert zwischen Clustern), Pixel-Strahl-Schnitt auf die
-  Ebene, Ergebnis je Bild als `(utm_xy, rgb, distance)` im Cache.
-  Multi-Cluster pro Sequenz wird unterstützt. Mit `--pixel-step`
-  (Default 1.0) und `--pixel-step-y` (separater y-Step für Pano-AA)
-  lässt sich Auflösung vs. Laufzeit abwägen.
-- **Phase 5 (`render`)** — alle projizierten Bodenpunkte zum UTM-Mosaik
-  blenden (`mean`/`median`/`nearest`), tile-basiert (`[ortho].tile_size`,
-  Default 1024) als georeferenziertes GeoTIFF (RGB + Alpha) schreiben.
-  Tile-Render hält Memory pro Tile bei ~32 MB, unabhängig von der
-  Gesamt-Rastergröße — auch 1 Mrd+ Zellen-Raster sind kein Problem.
-  Multi-Sequenz: `render <seq1> <seq2> …` kombiniert alle.
-- **`fetch --full-sequence`** — lädt nicht nur den bbox-Schnitt einer
-  Sequenz, sondern alle Bilder. Empfohlen für lange Pano-Sequenzen
-  (Fußgänger 100+ Bilder, Fahrrad 300+ Bilder).
+  bindet Bilder über räumliche Nähe an die Kameraposen (nicht
+  `capture_time` — dessen Format variiert zwischen Clustern), schneidet
+  Pixel-Strahlen mit der Ebene. Multi-Cluster pro Sequenz wird
+  unterstützt. `--pixel-step` (Default 1.0) und `--pixel-step-y`
+  (separater y-Step gegen Pano-Aliasing) wägen Auflösung vs. Laufzeit ab.
+- **`render`** — blendet alle projizierten Bodenpunkte zum UTM-Mosaik
+  (`mean`/`median`/`nearest`), schreibt ein georeferenziertes GeoTIFF
+  (RGB + Alpha). **Tile-basiert** (`[ortho].tile_size`, Default 1024):
+  Memory pro Tile ~32 MB unabhängig von der Gesamt-Rastergröße, daher
+  sind auch Raster mit über 1 Mrd Zellen kein Problem. Mehrere
+  Sequenz-IDs werden zu einem gemeinsamen Mosaik kombiniert.
 
-Unterstützte Kameratypen: **perspective** (Smartphone, Action-Cam) und
-**spherical** (360°-Pano, equirectangular). Pano-Aufnahmen liefern echte
-Vogelperspektive aus jedem Bild und brauchen deutlich weniger Bilder für
-denselben Bereich. Steuerung via `[sequences].allowed_camera_types` in
-`config.toml`.
+**Kameratypen:** **perspective** (Smartphone, Action-Cam) und **spherical**
+(360°-Pano, equirectangular). Pano-Aufnahmen liefern aus jedem Bild eine
+360°-Vogelperspektive und brauchen deutlich weniger Bilder für denselben
+Bereich. Steuerung via `[sequences].allowed_camera_types` in `config.toml`.
 
 ## Performance
 
@@ -252,6 +216,41 @@ azimutale Restmuster ebenfalls eliminieren — siehe A2 in AGENTS.md.
   SfM-Cluster. An Hügeln/Steigungen wird's ungenau. Multi-Cluster
   innerhalb einer langen Sequenz hilft etwas (jeder Cluster hat seine
   eigene Ebene), aber kein Ersatz für ein echtes Geländemodell.
+
+## Projektstruktur
+
+```text
+src/luftbild/
+  config.py            Konfiguration (.env + config.toml)
+  cache.py             Dateibasierter Cache zwischen den Schritten
+  sequences.py         Sequenzen aggregieren und ranken (list-sequences)
+  processing.py        Bodenebenen-Fit + Pixel-Projektion je Bild (process)
+  api/
+    client.py          Mapillary-Graph-API-Client
+    models.py          Pydantic-Modelle der API-Entities
+    pointcloud.py      sfm_cluster dekomprimieren und parsen
+  geometry/
+    projection.py      WGS84 <-> UTM
+    camera.py          OpenSfM-Kameramodell, Pixel -> Strahl
+    ground_plane.py    Bodenebenen-Fit (RANSAC), Strahl-Ebene-Schnitt
+    raster.py          Rasterung zum Orthophoto-Mosaik
+  cli/main.py          Kommandozeile (typer)
+tests/                 pytest-Tests (synthetische Daten, kein Netzwerk)
+```
+
+## Entwicklung
+
+```bash
+uv run pytest          # Tests
+uv run ruff check .    # Linting
+uv run mypy src        # Typprüfung
+```
+
+Wer (oder was) an diesem Projekt weiterentwickelt, sollte zuerst
+[`AGENTS.md`](AGENTS.md) lesen — dort stehen Architektur, der genaue
+Umsetzungsstand, die priorisierten offenen Aufgaben und die
+projektspezifischen Konventionen. Die Datei ist primär als Kontext für
+KI-Assistenten in der IDE gedacht, hilft aber auch menschlichen Mitwirkenden.
 
 ## Lizenz / Daten
 
