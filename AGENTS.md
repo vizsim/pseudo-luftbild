@@ -199,6 +199,20 @@ data/output/
   Punktwolken ist die Streuung klein, bei kleinen Clustern (~5 Bilder)
   manchmal sichtbar.  Für reproduzierbare Ergebnisse wäre ein fester
   Seed in `cli/main.py::process` (5-Zeiler) sinnvoll.
+- **Drei verschiedene Artefakt-Quellen — nicht verwechseln:**
+  1. *Pano-Bodenring-Aliasing* (Grenze 2 im README): radiales Spinnennetz
+     bei dünner Aufnahmefolge, kommt vom Sampling der einzelnen Projektion.
+     `pixel_step_y < 1` füllt es kosmetisch, kein Infogewinn.
+  2. *GPS-Drift zwischen Sequenzen/Clustern* (Grenze 1): 5-15 m Versatz,
+     weil Mapillary-SfM pro Sequenz unabhängig rekonstruiert. Auch zwischen
+     Clustern *einer* Sequenz sichtbar.
+  3. *GPS-Jitter im Stand* (Grenze 3): hält die Kamera an (Ampel), kriecht
+     das GPS weiter → Standbilder bekommen leicht verschiedene Posen →
+     dieselbe Fahrbahnmarkierung wird mehrfach versetzt projiziert
+     (Doppelbilder/„betrunken"). Standstill-Cluster lassen sich in
+     `processing.py` über räumliche Nähe aufeinanderfolgender Shots
+     erkennen (`< ~1.5 m` über viele Frames) und könnten zusammengefasst
+     oder nach `gps_dop`/Genauigkeit gewichtet werden — nicht implementiert.
 
 ---
 
@@ -235,8 +249,17 @@ Das **radiale** Aliasing dominiert.
 und optionales `pixel_step_y: float | None` (Default = `pixel_step`).
 Für Pano `--pixel-step 1.0 --pixel-step-y 0.1` ergab am Pariser Platz
 49 % → 68 % Coverage und entfernt die konzentrischen radialen Ringe
-komplett. Übrig bleiben dezente azimutale Strahlen am äußeren Rand
+optisch. Übrig bleiben dezente azimutale Strahlen am äußeren Rand
 (Faktor 1.5 Aliasing, geometrisch unkritisch, eher als Textur sichtbar).
+
+**Wichtig — Coverage ≠ Qualität:** Der Coverage-Zuwachs durch
+`pixel_step_y < 1` ist überwiegend Randfüllung. Die radialen Lücken einer
+*einzelnen* Pano-Projektion werden mit gestreckten, niedrig aufgelösten
+Pixeln derselben Aufnahme geschlossen — kein Informationsgewinn. Scharfe
+Details entstehen nur durch Überlappung *mehrerer* Aufnahmen aus der Nähe
+(dichte Aufnahmefolge). Bei dünn aufgenommenen Sequenzen (Fahrrad) ist
+`pixel_step_y < 1` daher reine Kosmetik gegen das Spinnennetz, kein echter
+Qualitätsgewinn.
 
 **Noch offen** (nice-to-have, keine Blocker mehr):
 

@@ -112,16 +112,25 @@ Bereich. Steuerung via `[sequences].allowed_camera_types` in `config.toml`.
 Gemessen am Pariser Platz, 6 Pano-Bilder (Ricoh Theta X, 2048×1024
 Thumbnails), 1500×1100-Mosaik bei 5 cm/Pixel, EPSG 32633, 8 CPU-Kerne.
 
-| `--pixel-step` | `--pixel-step-y` | process | render | gesamt | Coverage | Qualität |
+| `--pixel-step` | `--pixel-step-y` | process | render | gesamt | Coverage | Pano-Ringe |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2 | (= 2) | 1.6 s | 1.5 s | **3 s** | 17.1 % | grobe Ringe |
-| 1.5 | (= 1.5) | 1.6 s | 1.7 s | **3 s** | 21.8 % | mittlere Ringe |
-| **1** | (= 1) | 2.6 s | 2.9 s | **5.5 s** | 31.5 % | gut — Default |
-| 1 | 0.5 | 3.9 s | 4.7 s | **8.6 s** | 42.4 % | feine Ringe |
-| 1 | 0.3 | ~6 s | ~7 s | **~13 s** | 51 % | nahezu rein |
+| 2 | (= 2) | 1.6 s | 1.5 s | **3 s** | 17.1 % | stark |
+| 1.5 | (= 1.5) | 1.6 s | 1.7 s | **3 s** | 21.8 % | mittel |
+| **1** | (= 1) | 2.6 s | 2.9 s | **5.5 s** | 31.5 % | sichtbar — Default |
+| 1 | 0.5 | 3.9 s | 4.7 s | **8.6 s** | 42.4 % | schwach |
+| 1 | 0.3 | ~6 s | ~7 s | **~13 s** | 51 % | kaum |
 
 Daumenregel: linear hochrechnen auf andere Bildzahlen
 (`step=1` mit 10 Panos ≈ 9 s).
+
+⚠️ **Coverage ≠ Qualität:** Die höhere Coverage bei `pixel-step-y < 1` ist
+überwiegend *Randfüllung* — die radialen Lücken einer Pano-Projektion
+werden mit gestreckten, niedrig aufgelösten Pixeln geschlossen. Optisch
+verschwinden die Ringe, aber im Kernbereich (nahe den Aufnahmepunkten)
+gewinnt man **keine** zusätzliche Schärfe. Echter Detail-Zuwachs kommt nur
+durch mehr Aufnahmen mit Überlappung, nicht durch dichteres Sampling
+derselben Bilder. `pixel-step-y < 1` ist also primär Kosmetik gegen das
+Aliasing, kein Informationsgewinn.
 
 Wichtige Performance-Bausteine in der Pipeline:
 
@@ -186,23 +195,48 @@ bewusst vermeiden. Für jetzt: **eine lange Sequenz schlägt mehrere kurze**.
 ### Grenze 2 — Schnelle Sequenzen mit Aufnahme-Lücken (Fahrrad)
 
 Bei einer Fahrrad-Aufnahme (Tempo ~10-20 km/h, größere Abstände zwischen
-Pano-Aufnahmen) klappt die Vogelperspektive *stellenweise* gut — hier ein
-Abschnitt der Hermannstraße mit klar erkennbarer Asphaltfläche, blauen
-Pano-Markern und parkenden Autos:
+Pano-Aufnahmen) klappt die Vogelperspektive *stellenweise* gut — hier der
+Anfang der Sequenz auf der Hermannstraße (Süd unten → Nord oben): oben mit
+dichteren Aufnahmen klar erkennbar — Fahrradspur, Fahrtrichtungspfeil,
+parkende Autos, blaue Pano-Marker — nach unten hin (dünnere Aufnahmefolge)
+setzt schon das Spinnennetz-Muster ein:
 
 ![Fahrrad-Sequenz — guter Abschnitt](docs/images/04a_bike_hermannstrasse_clean.jpg)
 
-Aber an Stellen mit großen Abständen zwischen Aufnahmen bleiben die
-einzelnen Pano-Projektionen sichtbar als „Spinnennetz" — das ist das
-A2-Aliasing aus [AGENTS.md](AGENTS.md), das bei dichter Aufnahmefolge in
-einer Fläche verschwindet, bei dünner Aufnahmefolge aber nicht:
+(Lokal sieht das sehr sauber aus — *aber* die GPS-Pose dieses Clusters ist
+gegenüber der echten Karte um einige Meter versetzt. Ohne Basemap im
+Hintergrund fällt das nicht auf; in einem GIS über OSM gelegt sieht man den
+Versatz. Das ist derselbe GPS-Drift wie in Grenze 1, nur innerhalb einer
+Sequenz zwischen ihren Clustern.)
 
-![Fahrrad-Sequenz — Spinnennetz-Aliasing](docs/images/04b_bike_aliasing.jpg)
+An Stellen mit großen Abständen zwischen Aufnahmen bleiben die einzelnen
+Pano-Projektionen als radiales „Spinnennetz" sichtbar (im Bild oben unten
+links beginnend). **Wichtig — was hier hilft und was nicht:** ein engerer
+`--pixel-step-y` füllt die radialen Lücken *einer einzelnen* Pano-Projektion
+und lässt das Spinnennetz optisch verschwinden, ist aber **kein Zugewinn an
+echter Information** — die gefüllten Randbereiche sind gestreckte, niedrig
+aufgelöste Pixel *derselben* Aufnahme (streifender Blick, weit vom
+Aufnahmepunkt). Scharfe Details entstehen nur dort, wo sich *mehrere*
+Aufnahmen aus der Nähe überlappen (dichte Aufnahmefolge). Eine schnelle
+Sequenz lässt sich dadurch nicht „reparieren": das eigentliche Problem ist
+die geringe Aufnahmedichte, nicht das Sampling.
 
-Fix wäre ein engerer `--pixel-step-y` (z. B. `0.3` statt `1.0` Default) —
-löst das Problem geometrisch korrekt, kostet aber ~3× Process-Zeit.
-Außerdem würde Footprint-Sampling (Strahl als Fläche statt Punkt) das
-azimutale Restmuster ebenfalls eliminieren — siehe A2 in AGENTS.md.
+### Grenze 3 — GPS-Jitter im Stand: Doppelbilder / Ghosting
+
+Hält die Kamera an (Ampel, Kreuzung), läuft das GPS oft weiter und „kriecht"
+um ein paar Meter. Die SfM bekommt für die Standbilder dann leicht
+verschiedene Posen — projiziert dieselbe Fahrbahnmarkierung mehrfach an
+versetzte Stellen. Ergebnis: doppelte, verschwommene Markierungen, „wie
+betrunken". Hier eine T-Kreuzung, wo der Radfahrer hielt (dichter
+Marker-Cluster) und dann nach links abbog:
+
+![Fahrrad-Sequenz — GPS-Jitter-Ghosting an einer Kreuzung](docs/images/04b_bike_gps_jitter_ghosting.jpg)
+
+Die gestrichelten Fahrbahnmarkierungen erscheinen mehrfach versetzt — das
+ist *nicht* das Sampling-Aliasing von Grenze 2, sondern unsaubere Posen aus
+GPS-Drift im Stillstand. Ein Fix bräuchte Pose-Filterung (Standbilder
+erkennen und zusammenfassen) oder Gewichtung nach GPS-Genauigkeit — beides
+nicht implementiert.
 
 ### Was prinzipiell *nicht* funktioniert
 
