@@ -29,6 +29,15 @@ einzelne Pflastersteine erkennbar:
 
 ![Pano-Detail bei 5 cm/Pixel](docs/images/02_pano_detail_5cm.jpg)
 
+📥 GeoTIFF: [`docs/samples/pariser_platz_pano_detail.tif`](docs/samples/pariser_platz_pano_detail.tif)
+
+> **Selber ansehen:** Die `.tif`-Dateien unter [`docs/samples/`](docs/samples/)
+> sind georeferenzierte GeoTIFFs (EPSG:32633, RGB + Alpha). Einfach in
+> [QGIS](https://qgis.org) per Drag&Drop ins Kartenfenster ziehen — sie
+> landen automatisch an der richtigen Stelle. Ein OSM-/Luftbild-Layer
+> darunter (z. B. via XYZ-Tiles-Eintrag von
+> OpenStreetMap) zeigt direkt, wie gut die Georeferenzierung sitzt.
+
 ## Setup
 
 Voraussetzung: [uv](https://docs.astral.sh/uv/) und Python ≥ 3.11.
@@ -194,6 +203,8 @@ Aufnahmepunkte mit klarem Versatz:
 
 ![Multi-Sequenz mit GPS-Drift](docs/images/03_multi_sequence_gps_drift.jpg)
 
+📥 GeoTIFF: [`docs/samples/pariser_platz_multi_sequence.tif`](docs/samples/pariser_platz_multi_sequence.tif) — in QGIS über eine Basemap legen, dann sieht man den Versatz der Aufnahmepunkte direkt.
+
 Echte Co-Registrierung zwischen Sequenzen würde Feature-Matching +
 Bündelausgleich brauchen — also „luftbild macht selbst SfM nach", was wir
 bewusst vermeiden. Für jetzt: **eine lange Sequenz schlägt mehrere kurze**.
@@ -208,6 +219,8 @@ parkende Autos — nach unten hin (dünnere Aufnahmefolge) setzt schon das
 Spinnennetz-Muster ein:
 
 ![Fahrrad-Sequenz — guter Abschnitt](docs/images/04a_bike_hermannstrasse_clean.jpg)
+
+📥 GeoTIFF: [`docs/samples/hermannstrasse_start.tif`](docs/samples/hermannstrasse_start.tif)
 
 > Die wiederkehrenden **blauen Flecken** entlang der Fahrlinie sind kein
 > Artefakt, sondern der **Fahrradhelm der aufnehmenden Person**: bei einer
@@ -243,6 +256,8 @@ betrunken". Hier eine T-Kreuzung, wo der Radfahrer hielt (die blauen
 Helm-Flecken häufen sich an einem Punkt) und dann nach links abbog:
 
 ![Fahrrad-Sequenz — GPS-Jitter-Ghosting an einer Kreuzung](docs/images/04b_bike_gps_jitter_ghosting.jpg)
+
+📥 GeoTIFF: [`docs/samples/hermannstrasse_kreuzung_ghosting.tif`](docs/samples/hermannstrasse_kreuzung_ghosting.tif)
 
 Die gestrichelten Fahrbahnmarkierungen erscheinen mehrfach versetzt — das
 ist *nicht* das Sampling-Aliasing von Grenze 2, sondern unsaubere Posen aus

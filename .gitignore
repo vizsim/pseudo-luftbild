@@ -8,6 +8,10 @@ data/output/
 *.tif
 *.tiff
 
+# Ausnahme: kuratierte Beispiel-GeoTIFFs fürs Repo (QGIS-Drag&Drop)
+!docs/samples/
+!docs/samples/*.tif
+
 # Python
 __pycache__/
 *.py[cod]
