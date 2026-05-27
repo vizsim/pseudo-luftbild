@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 vizsim
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Phase 3 — vom SfM-Cluster zu projizierten Bodenpunkten je Bild.
 
 Schritte (siehe AGENTS.md A1):

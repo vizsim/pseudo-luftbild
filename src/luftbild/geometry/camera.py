@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 vizsim
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Kameramodell nach OpenSfM-Konvention.
 
 Mapillary liefert Kameraposen aus OpenSfM. Wichtige Konventionen:

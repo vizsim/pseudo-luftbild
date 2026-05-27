@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 vizsim
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """HTTP-Client für die Mapillary Graph-API (v4).
 
 Deckt die für die Pipeline benötigten Endpunkte ab:

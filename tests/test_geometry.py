@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 vizsim
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Tests für die Geometrie: Kamera, Bodenebene, Strahlschnitt, Raster.
 
 Alle Tests nutzen synthetische Daten und sind ohne API/Netzwerk lauffähig.

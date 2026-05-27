@@ -1,4 +1,4 @@
-# luftbild
+# pseudo-luftbild
 
 Erzeugt orthorektifizierte „Pseudo-Luftbilder" der Fahrbahn aus
 Mapillary-Straßenbildern. Die Idee: Mapillary hat die teure
@@ -320,11 +320,14 @@ License v3.0 oder später** (AGPL-3.0-or-later) — siehe [LICENSE](LICENSE).
 Die AGPL verlangt insbesondere, dass auch bei Bereitstellung als
 Netzwerkdienst der Quelltext (inkl. Änderungen) zugänglich gemacht wird.
 
-**Daten:** Mapillary-Bilder stehen unter CC BY-SA. Daraus abgeleitete
-Orthophotos erben diese Bedingungen (Namensnennung + Weitergabe unter
-gleichen Bedingungen) — unabhängig von der Code-Lizenz. Wer Mosaike
-veröffentlicht, muss also sowohl die AGPL (für etwaigen mitgelieferten
-Code) als auch CC BY-SA (für die Bilddaten) beachten.
+**Daten:** Die zugrundeliegenden Bilder stammen von **Mapillary**
+(© Mapillary contributors) und stehen unter **CC BY-SA 4.0**. Daraus
+abgeleitete Orthophotos — auch die Beispiel-GeoTIFFs in
+[`docs/samples/`](docs/samples/) — erben diese Bedingungen (Namensnennung
+und Weitergabe unter gleichen Bedingungen), unabhängig von der Code-Lizenz.
+Wer Mosaike weiterverbreitet, muss also sowohl die AGPL (für etwaigen
+mitgelieferten Code) als auch CC BY-SA (für die Bilddaten) beachten und
+Mapillary als Quelle nennen.
 
 Die OSM-Carto-Basemap im Beispielbild oben stammt von OpenStreetMap
 (© OpenStreetMap contributors, ODbL) und dient nur der Illustration der

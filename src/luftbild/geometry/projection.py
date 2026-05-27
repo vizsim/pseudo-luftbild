@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 vizsim
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Koordinatentransformation zwischen WGS84 (lon/lat) und lokaler UTM-Zone.
 
 Für metrisches Rechnen (Ebenen-Fit, Projektion) wird durchgehend eine

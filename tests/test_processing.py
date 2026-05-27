@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 vizsim
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Tests für Phase 3 (processing.py).
 
 Alle Tests nutzen synthetische OpenSfM-artige Datenstrukturen — kein Netzwerk,

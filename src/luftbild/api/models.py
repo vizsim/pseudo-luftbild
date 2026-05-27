@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 vizsim
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Datenmodelle für Mapillary-API-Antworten.
 
 Feldnamen folgen der offiziellen API-Doku (graph.mapillary.com, v4).

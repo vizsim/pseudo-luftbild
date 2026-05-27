@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 vizsim
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Phase 1: Bilder einer Bounding-Box zu Sequenzen aggregieren und ranken.
 
 Reine Logik ohne I/O — dadurch unabhängig von der API testbar.

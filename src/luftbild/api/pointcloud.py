@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 vizsim
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Dekomprimieren und Parsen der Mapillary sfm_cluster-Punktwolken.
 
 Das sfm_cluster-Feld eines Bildes verweist auf eine zlib-komprimierte

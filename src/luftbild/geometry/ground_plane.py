@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 vizsim
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Bodenebene aus einer Punktwolke schätzen und Strahlen darauf schneiden.
 
 Die Fahrbahn wird in der ersten Pipeline-Version durch eine einzige Ebene

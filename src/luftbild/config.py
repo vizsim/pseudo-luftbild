@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 vizsim
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Konfiguration: Token aus der Umgebung, Parameter aus config.toml."""
 
 from __future__ import annotations

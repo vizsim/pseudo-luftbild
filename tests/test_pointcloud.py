@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 vizsim
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Tests für Punktwolken-Parsing und Konfiguration."""
 
 from __future__ import annotations

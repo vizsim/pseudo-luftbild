@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 vizsim
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Rasterung der orthorektifizierten Bildpunkte zu einem Mosaik.
 
 Jeder projizierte Bildpixel hat eine UTM-Bodenkoordinate und eine Farbe.

@@ -19,6 +19,6 @@ Georeferenzierung sitzt.
 Details zu den Phänomenen in der [Haupt-README](../../README.md)
 (Abschnitt *Möglichkeiten und Grenzen*).
 
-Die zugrundeliegenden Mapillary-Bilder stehen unter CC BY-SA; diese
-abgeleiteten Orthophotos erben die Bedingungen (Namensnennung +
-Share-Alike).
+Die zugrundeliegenden Bilder stammen von Mapillary (© Mapillary
+contributors) und stehen unter CC BY-SA 4.0; diese abgeleiteten
+Orthophotos erben die Bedingungen (Namensnennung und Share-Alike).

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 vizsim
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Dateibasierter Cache für Zwischenergebnisse der Pipeline-Phasen.
 
 Jede CLI-Phase schreibt ihr Ergebnis in den Cache; die nächste Phase liest
