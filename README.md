@@ -204,10 +204,16 @@ Bei einer Fahrrad-Aufnahme (Tempo ~10-20 km/h, größere Abstände zwischen
 Pano-Aufnahmen) klappt die Vogelperspektive *stellenweise* gut — hier der
 Anfang der Sequenz auf der Hermannstraße (Süd unten → Nord oben): oben mit
 dichteren Aufnahmen klar erkennbar — Fahrradspur, Fahrtrichtungspfeil,
-parkende Autos, blaue Pano-Marker — nach unten hin (dünnere Aufnahmefolge)
-setzt schon das Spinnennetz-Muster ein:
+parkende Autos — nach unten hin (dünnere Aufnahmefolge) setzt schon das
+Spinnennetz-Muster ein:
 
 ![Fahrrad-Sequenz — guter Abschnitt](docs/images/04a_bike_hermannstrasse_clean.jpg)
+
+> Die wiederkehrenden **blauen Flecken** entlang der Fahrlinie sind kein
+> Artefakt, sondern der **Fahrradhelm der aufnehmenden Person**: bei einer
+> 360°-Pano sitzt die Kamera über dem Kopf, der Helm liegt direkt darunter
+> (Nadir) und landet so bei jeder Aufnahme als blauer Punkt genau am
+> Aufnahmepunkt. Praktisch markiert er die Kamera-Positionen.
 
 (Lokal sieht das sehr sauber aus — *aber* die GPS-Pose dieses Clusters ist
 gegenüber der echten Karte um einige Meter versetzt. Ohne Basemap im
@@ -233,8 +239,8 @@ Hält die Kamera an (Ampel, Kreuzung), läuft das GPS oft weiter und „kriecht"
 um ein paar Meter. Die SfM bekommt für die Standbilder dann leicht
 verschiedene Posen — projiziert dieselbe Fahrbahnmarkierung mehrfach an
 versetzte Stellen. Ergebnis: doppelte, verschwommene Markierungen, „wie
-betrunken". Hier eine T-Kreuzung, wo der Radfahrer hielt (dichter
-Marker-Cluster) und dann nach links abbog:
+betrunken". Hier eine T-Kreuzung, wo der Radfahrer hielt (die blauen
+Helm-Flecken häufen sich an einem Punkt) und dann nach links abbog:
 
 ![Fahrrad-Sequenz — GPS-Jitter-Ghosting an einer Kreuzung](docs/images/04b_bike_gps_jitter_ghosting.jpg)
 
